@@ -4442,8 +4442,10 @@ function QSIABRun() {
 }
 
 // ─── SORT PLAYERS ─────────────────────────────────────────────────────────
-// Reorders the boost order, highest first: by #TE, or by delivery rate / boosted-set
-// deflector with #TE as the tie-break. Players that still tie keep their current order.
+// Reorders the boost order: players with a SIAB in their boosted set always come first,
+// then everyone else. Within each group, highest first: by #TE, or by delivery rate /
+// boosted-set deflector with #TE as the tie-break. Players that still tie keep their
+// current order.
 function getPlayerSortKeys(mode, n) {
     let primary = () => 0;
     if (mode === 'delivery') {
@@ -4460,8 +4462,11 @@ function getPlayerSortKeys(mode, n) {
             return itemLists[1].find(a => a.name === name)?.deflectorPercent ?? 0;
         };
     }
+    const hasBoostedSIAB = i => [1, 2, 3, 4].some(j =>
+        document.getElementById(`player${i}_item${j}`).value.includes('SIAB'));
     return Array.from({ length: n }, (_, i) => ({
         i,
+        siab: hasBoostedSIAB(i) ? 1 : 0,
         primary: primary(i),
         te: parseFloat(document.getElementById(`playerTE${i}`).value) || 0
     }));
@@ -4473,7 +4478,7 @@ function sortPlayers() {
     const mode = document.getElementById('sortPlayersBy').value;
 
     const desired = getPlayerSortKeys(mode, n)
-        .sort((a, b) => b.primary - a.primary || b.te - a.te || a.i - b.i)
+        .sort((a, b) => b.siab - a.siab || b.primary - a.primary || b.te - a.te || a.i - b.i)
         .map(k => k.i);
     const current = [...Array(n).keys()]; // current[pos] = original position
 
