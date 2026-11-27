@@ -277,6 +277,38 @@
                             <p class="hint-text">Sets every player's TE to this value, overwriting any TE already set.</p>
                         </div>
                     </div>
+
+                    <div class="field-row field-row--stack">
+                        <label for="QSIABInput" class="field-label">Quick SIAB Input</label>
+                        <div class="qinput-block">
+                            <div class="qinput-row">
+                                <input type="text" id="QSIABInput" placeholder="e.g. 1 1" class="qinput-field">
+                                <span class="qinput-joiner">in place of</span>
+                                <select id="QSIABSlot" aria-label="Boosted artifact replaced by SIAB">
+                                    <option value="2">Metronome</option>
+                                    <option value="3">Compass</option>
+                                    <option value="4" selected>Gusset</option>
+                                </select>
+                            </div>
+                            <p class="hint-text">Space-separated by quality: L → E → R, given to the first players in boost order.<br>"2 0 1" = 2L, 1R &nbsp;·&nbsp; "0" removes boosted SIABs.</p>
+                            <small id="QSIABErrorMsg" style="color:#ff6b6b;display:none;"></small>
+                        </div>
+                    </div>
+
+                    <div class="field-row field-row--stack">
+                        <label for="sortPlayersBy" class="field-label">Sort Players</label>
+                        <div class="qinput-block">
+                            <div class="qinput-row">
+                                <select id="sortPlayersBy">
+                                    <option value="te">#TE</option>
+                                    <option value="delivery">Delivery rate, then #TE</option>
+                                    <option value="defl">Deflector, then #TE</option>
+                                </select>
+                                <button type="button" id="sortPlayersBtn">&#8645; Sort</button>
+                            </div>
+                            <p class="hint-text">Reorders the boost order, highest first. Delivery rate is each player's final rate; deflector is the boosted-set one.</p>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -296,6 +328,17 @@
                 });
                 input.onchange = () => QPInRun();
                 document.getElementById("QSetTEInput").onchange = () => QSetTERun();
+
+                const siabInput = document.getElementById("QSIABInput");
+                siabInput.addEventListener("input", function () {
+                    let clean = this.value.replace(/[^\d\s]/g, '');
+                    const entries = clean.trim().split(/\s+/).filter(n => n !== '');
+                    if (entries.length > 3) clean = entries.slice(0, 3).join(' ') + ' ';
+                    this.value = clean;
+                });
+                siabInput.onchange = () => QSIABRun();
+                document.getElementById("QSIABSlot").onchange = () => QSIABRun();
+                document.getElementById("sortPlayersBtn").onclick = () => sortPlayers();
             </script>
 
             <!-- Dynamic Output Areas -->

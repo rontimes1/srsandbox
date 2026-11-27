@@ -675,6 +675,20 @@ option {
     height: 38px;
     font-family: 'DM Mono', monospace !important;
 }
+.qinput-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+.qinput-row .qinput-field { flex: 1 1 140px; }
+.qinput-row select,
+.qinput-row button { height: 38px; }
+.qinput-joiner {
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
 
 /* ── Hint text ────────────────────────────────── */
 .hint-text {

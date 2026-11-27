@@ -1005,6 +1005,7 @@ function movePlayerUp(i) {
         swapID(`Sink${i}`, `Sink${i - 1}`);
         swapID(`Creator${i}`, `Creator${i - 1}`);
         swapID(`playerTE${i}`, `playerTE${i - 1}`);
+        swapPlayerState(i, i - 1);
         const container = document.getElementById('playersContainer');
         const playerDivs = Array.from(container.children);
         playerDivs[i].id = `player2-${i}`;
@@ -1027,6 +1028,33 @@ function swapID(id1, id2) {
     el2.id = tempID;
 }
 
+// Element ids are positional (player0_ = first in boost order). Moving players swaps
+// the ids above; this swaps everything else keyed by position, so it follows the player:
+// the link buttons' ids and their linked/unlinked state.
+function swapPlayerState(a, b) {
+    swapID(`deflLink${a}`, `deflLink${b}`);
+    for (let j = 2; j <= 4; j++) {
+        swapID(`siabLink${a}_${j}`, `siabLink${b}_${j}`);
+        swapID(`siabLinkWrap${a}_${j}`, `siabLinkWrap${b}_${j}`);
+    }
+    swapID(`imageContainer${a}`, `imageContainer${b}`);
+    swapID(`MovePosition${a}`, `MovePosition${b}`);
+    for (const state of [deflLinked, siabLinked, siabSlotMemo]) {
+        const hasA = a in state, hasB = b in state;
+        const valA = state[a], valB = state[b];
+        if (hasB) state[a] = valB; else delete state[a];
+        if (hasA) state[b] = valA; else delete state[b];
+    }
+}
+
+// Current position of the player an element belongs to, read from its id at event
+// time. Handlers must use this, not the index captured when they were created, which
+// goes stale as soon as players are reordered.
+function playerIndexOf(el) {
+    const m = el.id.match(/^(?:player|deflLink|siabLink)(\d+)/);
+    return m ? parseInt(m[1], 10) : -1;
+}
+
 
 function movePlayerDown(i) {
     const playersContainer = document.getElementById("playersContainer");
@@ -1036,7 +1064,7 @@ function movePlayerDown(i) {
 
         const upButton = playerDiv.children[1];
         const downButton = playerDiv.children[2];
-        const movePosition = playerDiv.children[2];
+        const movePosition = playerDiv.children[4];
         upButton.onclick = () => movePlayerUp(i + 1);
         downButton.onclick = () => movePlayerDown(i + 1);
         movePosition.onchange = () => movePlayerQuick(i + 1);
@@ -1044,7 +1072,7 @@ function movePlayerDown(i) {
         const playerDiv2 = playersContainer.children[i];
         const upButton2 = playerDiv2.children[1];
         const downButton2 = playerDiv2.children[2];
-        const movePosition2 = playerDiv.children[2];
+        const movePosition2 = playerDiv2.children[4];
         upButton2.onclick = () => movePlayerUp(i);
         downButton2.onclick = () => movePlayerDown(i);
         movePosition2.onchange = () => movePlayerQuick(i);
@@ -1060,6 +1088,7 @@ function movePlayerDown(i) {
         swapID(`Sink${i}`, `Sink${i + 1}`);
         swapID(`Creator${i}`, `Creator${i + 1}`);
         swapID(`playerTE${i}`, `playerTE${i + 1}`);
+        swapPlayerState(i, i + 1);
         const container = document.getElementById('playersContainer');
         const playerDivs = Array.from(container.children);
         playerDivs[i].id = `player2-${i}`;
@@ -3989,6 +4018,7 @@ function injectSIABLinkButton(playerIndex) {
 
         btn.addEventListener('click', (e) => {
             e.preventDefault();
+            const playerIndex = playerIndexOf(btn); // current position, not creation index
             siabLinked[playerIndex] = !siabLinked[playerIndex];
             // Update all SIAB buttons for this player to reflect state
             for (let k = 2; k <= 4; k++) {
@@ -4126,6 +4156,7 @@ function injectDeflLinkButton(playerIndex) {
     btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const playerIndex = playerIndexOf(btn); // current position, not creation index
         deflLinked[playerIndex] = !deflLinked[playerIndex];
         if (deflLinked[playerIndex]) {
             btn.textContent = '🔗';
@@ -4184,9 +4215,10 @@ function onPlayersGenerated() {
             if (!alreadyWired) {
                 selectElement.addEventListener('change', function () {
                     setColor(this);
-                    if (j === 1) syncDefl(i, 1);
+                    const p = playerIndexOf(this); // current position, not creation index
+                    if (j === 1) syncDefl(p, 1);
                     // Any boosted slot change may affect SIAB link state/visibility
-                    if (j >= 2 && j <= 4) handleBoostedSlotChange(i, j, this);
+                    if (j >= 2 && j <= 4) handleBoostedSlotChange(p, j, this);
                     Run();
                 });
             }
@@ -4200,8 +4232,9 @@ function onPlayersGenerated() {
             if (!alreadyWired) {
                 selectElement.addEventListener('change', function () {
                     setColor(this);
-                    if (j === 5) syncDefl(i, 5);
-                    if (j === 6) syncSIAB(i, 'ihr');
+                    const p = playerIndexOf(this); // current position, not creation index
+                    if (j === 5) syncDefl(p, 5);
+                    if (j === 6) syncSIAB(p, 'ihr');
                     Run();
                 });
             }
@@ -4333,6 +4366,132 @@ function QPInRun() {
 
     generatePlayers();
     generatePlayers(artiArray);
+}
+
+// ─── QUICK SIAB INPUT ─────────────────────────────────────────────────────
+// "2 1 1" = 2×T4L, 1×T4E, 1×T4R SIAB, given to the first players in boost
+// order (best quality first) in the boosted-set slot chosen in #QSIABSlot
+// (Metronome, Compass or Gusset).
+// The input describes the whole boosted-set SIAB layout: any boosted SIAB not covered
+// by it (a later player, or a different slot from a previous run) is reverted.
+const QSIAB_NAMES = ['T4L SIAB', 'T4E SIAB', 'T4R SIAB'];
+
+// Puts a boosted slot (2-4) back to what it would hold without the SIAB.
+function revertBoostedSlot(playerIndex, slot, artiQual) {
+    const el = document.getElementById(`player${playerIndex}_item${slot}`);
+    if (!el) return;
+    // If the IHR SIAB was linked to this one, it was synced to its quality —
+    // put it back to the default too, so no stale quality is left behind.
+    const wasLinked = siabLinked[playerIndex] && getLinkedSIABSlot(playerIndex) === slot;
+    el.selectedIndex = artiQualArray[artiQual][slot - 1];
+    setColor(el);
+    handleBoostedSlotChange(playerIndex, slot, el);
+    const ihrSiab = document.getElementById(`player${playerIndex}_item6`);
+    if (wasLinked && ihrSiab) {
+        ihrSiab.selectedIndex = artiQualArray[artiQual][5];
+        setColor(ihrSiab);
+    }
+}
+
+function setBoostedSIAB(playerIndex, slot, siabName) {
+    const el = document.getElementById(`player${playerIndex}_item${slot}`);
+    if (!el) return;
+    const idx = Array.from(el.options).findIndex(o => o.value === siabName);
+    if (idx < 0) return;
+    el.selectedIndex = idx;
+    setColor(el);
+    // Same path as a manual pick: keeps the IHR SIAB slot linked/synced
+    handleBoostedSlotChange(playerIndex, slot, el);
+}
+
+function QSIABRun() {
+    const raw = document.getElementById('QSIABInput').value.trim();
+    const warn = document.getElementById('QSIABErrorMsg');
+    if (raw === '') { warn.style.display = 'none'; return; }
+
+    const counts = raw.split(/\s+/).filter(n => n !== '').map(Number).slice(0, 3);
+    const slot = parseInt(document.getElementById('QSIABSlot').value, 10);
+    const n = parseInt(document.getElementById('numPlayers').value, 10);
+    const artiQual = document.getElementById('artiQual').selectedIndex;
+
+    // One quality per player, best first
+    const qualities = [];
+    counts.forEach((c, q) => { for (let k = 0; k < c; k++) qualities.push(q); });
+
+    if (qualities.length > n) {
+        warn.textContent = `⚠ ${qualities.length} SIABs for ${n} players — only the first ${n} applied.`;
+        warn.style.display = 'inline';
+    } else {
+        warn.style.display = 'none';
+    }
+
+    for (let i = 0; i < n; i++) {
+        const getsSIAB = i < qualities.length;
+        // Clear boosted SIABs left over from earlier (other slots, or players past N).
+        // Revert before setting so the SIAB link state moves cleanly between slots.
+        for (let j = 2; j <= 4; j++) {
+            const el = document.getElementById(`player${i}_item${j}`);
+            if (!el || !el.value.includes('SIAB')) continue;
+            if (getsSIAB && j === slot) continue;
+            revertBoostedSlot(i, j, artiQual);
+        }
+        if (getsSIAB) setBoostedSIAB(i, slot, QSIAB_NAMES[qualities[i]]);
+    }
+
+    Run();
+}
+
+// ─── SORT PLAYERS ─────────────────────────────────────────────────────────
+// Reorders the boost order, highest first: by #TE, or by delivery rate / boosted-set
+// deflector with #TE as the tie-break. Players that still tie keep their current order.
+function getPlayerSortKeys(mode, n) {
+    let primary = () => 0;
+    if (mode === 'delivery') {
+        // Fresh sim of the current setup, so the rates match the results table
+        const simConfig = buildSimConfigFromUI();
+        simConfig.skipUrlUpdate = true;
+        const players = buildPlayersFromUI(simConfig);
+        RunSimulation(players, simConfig);
+        // Compare at the precision the table shows, so rates that display alike tie
+        primary = i => Math.round(players[i].rates.deliveryRate / 1e9);
+    } else if (mode === 'defl') {
+        primary = i => {
+            const name = document.getElementById(`player${i}_item1`).value;
+            return itemLists[1].find(a => a.name === name)?.deflectorPercent ?? 0;
+        };
+    }
+    return Array.from({ length: n }, (_, i) => ({
+        i,
+        primary: primary(i),
+        te: parseFloat(document.getElementById(`playerTE${i}`).value) || 0
+    }));
+}
+
+function sortPlayers() {
+    const n = document.getElementById('playersContainer').children.length;
+    if (n < 2) return;
+    const mode = document.getElementById('sortPlayersBy').value;
+
+    const desired = getPlayerSortKeys(mode, n)
+        .sort((a, b) => b.primary - a.primary || b.te - a.te || a.i - b.i)
+        .map(k => k.i);
+    const current = [...Array(n).keys()]; // current[pos] = original position
+
+    // Reorder with the existing movePlayerUp(), which keeps every element id in step.
+    // It re-runs the sim after each swap, so hold that off and run once at the end.
+    const realRun = Run;
+    Run = () => {};
+    try {
+        for (let t = 0; t < n; t++) {
+            for (let c = current.indexOf(desired[t]); c > t; c--) {
+                movePlayerUp(c);
+                [current[c - 1], current[c]] = [current[c], current[c - 1]];
+            }
+        }
+    } finally {
+        Run = realRun;
+    }
+    Run();
 }
 
 function QSetTERun() {
