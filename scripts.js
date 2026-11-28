@@ -1023,9 +1023,17 @@ function swapID(id1, id2) {
     const el2 = document.getElementById(id2);
     if (!el1 || !el2) return;
 
+    // Labels point at an id ("for"), not at an element, and they stay in their own row.
+    // Swap them too, or clicking a label's text toggles the other player's input.
+    const labels1 = Array.from(document.querySelectorAll(`label[for="${id1}"]`));
+    const labels2 = Array.from(document.querySelectorAll(`label[for="${id2}"]`));
+
     const tempID = el1.id;
     el1.id = el2.id;
     el2.id = tempID;
+
+    labels1.forEach(l => { l.htmlFor = id2; });
+    labels2.forEach(l => { l.htmlFor = id1; });
 }
 
 // Element ids are positional (player0_ = first in boost order). Moving players swaps
@@ -1039,6 +1047,9 @@ function swapPlayerState(a, b) {
     }
     swapID(`imageContainer${a}`, `imageContainer${b}`);
     swapID(`MovePosition${a}`, `MovePosition${b}`);
+    // Shown/hidden by position; if it stays behind, shrinking the coop after a move
+    // deletes the label a remaining row expects, and the next show/hide throws.
+    swapID(`SinkLabel${a}`, `SinkLabel${b}`);
     for (const state of [deflLinked, siabLinked, siabSlotMemo]) {
         const hasA = a in state, hasB = b in state;
         const valA = state[a], valB = state[b];
