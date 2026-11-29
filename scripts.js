@@ -6,30 +6,29 @@ const defaultStats = {
     eggsDelivered: 0,
     deflectorPercent: 0,
     siabPercent: 0,
-    otherDefl: 0,
+    otherDeflectorPercent: 0,
     timeToBoost: 0,
     boostingTime: 0,
     numTach: 0,
     numQuant: 0,
-    boostMulti: 1,
+    boostMult: 1,
     btv: 0,
     contributionRatio: 0,
-    btvRat: 0,
-    tw: 0,
-    CS: 0,
-    TE: 0,
+    btvRatio: 0,
+    teamwork: 0,
+    te: 0,
     spSwapBTV: 0,      // BTV credited for the assumed SP pre-boost set
     spSwapWindow: 0,   // length of the window that credit covers, seconds
-    spCreditDefl: 0,   // deflector % credited pre-boost (0 = already equipped)
-    spCreditSiab: 0,   // SIAB % credited pre-boost (0 = already equipped)
+    spCreditDeflectorPercent: 0,   // deflector % credited pre-boost (0 = already equipped)
+    spCreditSIABPercent: 0,   // SIAB % credited pre-boost (0 = already equipped)
     chickensNeeded: 0, // chickens at which the lay-rate set is shipping-capped (early swap)
     swapTime: 0        // sim time the IHR set was swapped for the lay-rate set
 };
 const defaultRates = {
     ihr: 0,
     deliveryRate: 0,
-    baseShip: 0,
-    baseELR: 0,
+    baseShipRate: 0,
+    baseLayRate: 0,
     layRate: 0,
     shipRate: 0,
     ihrLaySet: 0,        // IHR once the IHR set is swapped out (no chalice/monocle/life stones)
@@ -41,12 +40,12 @@ const defaultFlags = {
     isCreator: false,
     maxHab: false,
     siabActive: false,
-    collegg: false,
+    colleggtibles: false,
     spSwap: false,     // standard permit player assumed to swap out of defl/SIAB at boost
     swapped: false     // lay-rate set equipped (at max habs, or early once shipping-capped)
 };
 const defaultArtifacts = {
-    layRateArtis: [null, null, null, null], // 4 arti's
+    layRateArtifacts: [null, null, null, null], // 4 arti's
 };
 
 class PlayerClass {
@@ -64,10 +63,10 @@ class PlayerClass {
         this.stats = { ...defaultStats, ...stats };
         this.rates = { ...defaultRates, ...rates };
         this.flags = { ...defaultFlags, ...flags };
-        this.artifacts = { ...defaultArtifacts.layRateArtis, ...artifacts };
+        this.artifacts = { ...defaultArtifacts.layRateArtifacts, ...artifacts };
     }
     updateChickens() {
-        const increase = this.rates.ihr * 12 * this.stats.boostMulti / 60;
+        const increase = this.rates.ihr * 12 * this.stats.boostMult / 60;
 
         this.stats.chickens = Math.min(
             this.stats.chickens + increase,
@@ -78,11 +77,11 @@ class PlayerClass {
         }
     }
     updateDeliveryRate() {
-        this.rates.layRate = this.stats.chickens * 332640 * (1 + this.stats.otherDefl / 100);
-        this.rates.shipRate = this.rates.baseShip;
+        this.rates.layRate = this.stats.chickens * 332640 * (1 + this.stats.otherDeflectorPercent / 100);
+        this.rates.shipRate = this.rates.baseShipRate;
         this.rates.deliveryRate = Math.min(
             this.rates.layRate,
-            this.rates.baseShip
+            this.rates.baseShipRate
         );
     }
     updateEggsDelivered(updateRate) {
@@ -91,9 +90,9 @@ class PlayerClass {
     updateEggsDeliveredSIAB(updateRate) {
         this.stats.eggsDelivered += updateRate * this.beforeSwap.rates.deliveryRate / 3600;
     }
-    updateBTV(updateRate, new2p0) {
+    updateBTV(updateRate, newRuns) {
         const { deflectorPercent, siabPercent } = this.stats;
-        const btvRate = new2p0 ?
+        const btvRate = newRuns ?
             12.5 * Math.min(deflectorPercent, 12) + 0.75 * Math.min(siabPercent, 50)
             : 7.5 * (deflectorPercent + siabPercent / 10);
         this.stats.btv += updateRate * btvRate / 100;
@@ -101,20 +100,21 @@ class PlayerClass {
 
     // ── Lay-rate set / early swap helpers ──────────────────────────────────
     // Rates this player would have with the lay-rate set equipped and `chickens`
-    // chickens, given the deflector the rest of the coop currently runs (stats.otherDefl).
+    // chickens, given the deflector the rest of the coop currently runs (stats.otherDeflectorPercent).
     calcLaySetRates(chickens) {
-        let elr = chickens * this.rates.baseELR;
-        let sr = this.rates.baseShip;
+        let layRate = chickens * this.rates.baseLayRate;
+        let shipRate = this.rates.baseShipRate;
         let slots = 0;
         for (let i = 0; i < 4; i++) {
             const a = this.artifacts[i];
-            elr *= a.elrmult;
-            sr *= a.srmult;
+            layRate *= a.layRateMult;
+            shipRate *= a.shipRateMult;
             slots += a.slots;
         }
-        elr *= (1 + this.stats.otherDefl / 100);
-        const [layRate, shipRate, nTach, nQuant] = optimizeStones(elr, sr, slots);
-        return { layRate, shipRate, deliveryRate: Math.min(layRate, shipRate), numTach: nTach, numQuant: nQuant };
+        layRate *= (1 + this.stats.otherDeflectorPercent / 100);
+        let numTach, numQuant;
+        [layRate, shipRate, numTach, numQuant] = optimizeStones(layRate, shipRate, slots);
+        return { layRate, shipRate, deliveryRate: Math.min(layRate, shipRate), numTach, numQuant };
     }
 
     applyRates({ layRate, shipRate, deliveryRate, numTach, numQuant }) {
@@ -129,30 +129,30 @@ class PlayerClass {
     // is what the set reaches at full habs (stones split optimally). If shipping is the
     // bottleneck there, fewer chickens reach the same rate: put as many stones into
     // tachyon as shipping can spare, then solve lay rate = that delivery rate for chickens.
-    // Never exceeds habsize. Must be re-run whenever stats.otherDefl changes.
+    // Never exceeds habsize. Must be re-run whenever stats.otherDeflectorPercent changes.
     updateSwapTarget() {
         const EPS = 1e-9;
         const maxChickens = this.stats.maxChickens;
         const maxDelivery = this.calcLaySetRates(maxChickens).deliveryRate;
 
-        let elrPerChicken = this.rates.baseELR;
-        let srBase = this.rates.baseShip;
+        let layRatePerChicken = this.rates.baseLayRate;
+        let shipRate = this.rates.baseShipRate;
         let slots = 0;
         for (let i = 0; i < 4; i++) {
             const a = this.artifacts[i];
-            elrPerChicken *= a.elrmult;
-            srBase *= a.srmult;
+            layRatePerChicken *= a.layRateMult;
+            shipRate *= a.shipRateMult;
             slots += a.slots;
         }
-        elrPerChicken *= (1 + this.stats.otherDefl / 100);
+        layRatePerChicken *= (1 + this.stats.otherDeflectorPercent / 100);
 
         // Most tachyons possible while the remaining quants still ship maxDelivery
         let tach = 0;
         for (let t = slots; t >= 0; t--) {
-            if (srBase * Math.pow(1.05, slots - t) >= maxDelivery * (1 - EPS)) { tach = t; break; }
+            if (shipRate * Math.pow(1.05, slots - t) >= maxDelivery * (1 - EPS)) { tach = t; break; }
         }
 
-        let needed = Math.ceil(maxDelivery / (elrPerChicken * Math.pow(1.05, tach)));
+        let needed = Math.ceil(maxDelivery / (layRatePerChicken * Math.pow(1.05, tach)));
         if (!isFinite(needed) || needed >= maxChickens * (1 - EPS)) needed = maxChickens;
 
         this.stats.chickensNeeded = Math.max(0, needed);
@@ -185,7 +185,7 @@ class PlayerClass {
             : t_elapsed;
         // IHR set is gone; any further hatching uses the bare IHR
         this.rates.ihr = this.rates.ihrLaySet;
-        updateArtis(null, this);
+        updateArtis(this);
     }
 
 };
@@ -209,18 +209,6 @@ const base62 = {
         prev + (base62.charset.indexOf(curr) * (62 ** i)), 0)
 };
 
-// Define the items
-const items = [
-    { name: 'Metro/Stone Arti' },
-    { name: 'Compass/Stone Arti' },
-    { name: 'Gusset/Stone Arti' },
-    { name: 'Deflector/Stone Arti' },
-    { name: 'Chalice' },
-    { name: 'Monocle' },
-    { name: 'Deflector/Stone Arti' },
-    { name: 'SIAB/Stone Arti' },
-];
-
 const tableColumns = [
     'Player',
     'TE',
@@ -234,140 +222,157 @@ const tableColumns = [
     'CS'
 ];
 
-const itemsMetro = [
-    { name: 'T4L Metro', image: 'images/Metro4L.png', slots: 3, elrmult: 1.35, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4E Metro', image: 'images/Metro4E.png', slots: 2, elrmult: 1.3, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4R Metro', image: 'images/Metro4R.png', slots: 1, elrmult: 1.27, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Metro', image: 'images/Metro4C.png', slots: 0, elrmult: 1.25, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3E Metro', image: 'images/Metro3E.png', slots: 2, elrmult: 1.2, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: '3 Slot', image: 'images/RandomLeg.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3R Metro', image: 'images/Metro3R.png', slots: 1, elrmult: 1.17, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3C Metro', image: 'images/Metro3C.png', slots: 0, elrmult: 1.15, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T2R Metro', image: 'images/Metro2R.png', slots: 1, elrmult: 1.12, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T2C Metro', image: 'images/Metro2C.png', slots: 0, elrmult: 1.1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T1C Metro', image: 'images/Metro1C.png', slots: 0, elrmult: 1.05, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4L SIAB', image: 'images/SIAB4L.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 100, chickmult: 1 },
-    { name: 'T4E SIAB', image: 'images/SIAB4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 90, chickmult: 1 },
-    { name: 'T4R SIAB', image: 'images/SIAB4R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 80, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+// ─── ARTIFACTS ───────────────────────────────────────────────────────────
+// Every artifact object carries the full set of stats the simulation reads; most
+// artifacts change only one of them. The lists below give each artifact's name, its
+// stone slots and that one stat, and artifact() fills in the neutral value for the rest.
+//
+// Each list is one dropdown, in display order. Share links store each slot's position
+// in its list, so moving, inserting or removing an entry changes what existing links load.
+const EMPTY_ITEM = 'Empty';
+
+const NEUTRAL_STATS = {
+    slots: 0,
+    layRateMult: 1,          // lay rate
+    shipRateMult: 1,           // shipping rate
+    ihrMult: 1,          // internal hatchery rate
+    habSpaceMult: 1,        // hab capacity
+    deflectorPercent: 0, // coop lay-rate bonus, %
+    siabPercent: 0       // ship in a bottle, %
+};
+
+function artifact(name, slots, stats = {}) {
+    return { name, ...NEUTRAL_STATS, slots, ...stats };
+}
+
+// A maker per stat: metronome('T4L Metro', 3, 1.35) is a 3-slot artifact with layRateMult 1.35
+const withStat = stat => (name, slots, value) => artifact(name, slots, { [stat]: value });
+const metronome = withStat('layRateMult');
+const compass = withStat('shipRateMult');
+const gusset = withStat('habSpaceMult');
+const chalice = withStat('ihrMult');
+const monocle = withStat('ihrMult');
+const deflector = withStat('deflectorPercent');
+const siab = withStat('siabPercent');
+
+// Entries several lists share (each list gets its own objects)
+const threeSlot = () => artifact('3 Slot', 3);
+const twoSlot = () => artifact('2 Slot', 2);
+const empty = () => artifact(EMPTY_ITEM, 0);
+// SIABs that fit a boosted-set slot (metronome, compass or gusset)
+const boostedSIABs = () => [
+    siab('T4L SIAB', 2, 100),
+    siab('T4E SIAB', 2, 90),
+    siab('T4R SIAB', 1, 80)
+];
+const deflectors = () => [
+    deflector('T4L Defl.', 2, 20),
+    deflector('T4E Defl.', 2, 19),
+    deflector('T4R Defl.', 1, 17),
+    deflector('T4C Defl.', 0, 15),
+    deflector('T3R Defl.', 1, 13),
+    deflector('T3C Defl.', 0, 12),
+    deflector('T2C Defl.', 0, 8),
+    deflector('T1C Defl.', 0, 5)
 ];
 
-const itemsComp = [
-    { name: 'T4L Compass', image: 'images/Compass4L.png', slots: 2, elrmult: 1, srmult: 1.5, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4E Compass', image: 'images/Compass4E.png', slots: 2, elrmult: 1, srmult: 1.4, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4R Compass', image: 'images/Compass4R.png', slots: 1, elrmult: 1, srmult: 1.35, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Compass', image: 'images/Compass4C.png', slots: 0, elrmult: 1, srmult: 1.3, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3R Compass', image: 'images/Compass3R.png', slots: 1, elrmult: 1, srmult: 1.22, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3C Compass', image: 'images/Compass3C.png', slots: 0, elrmult: 1, srmult: 1.2, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T2C Compass', image: 'images/Compass2C.png', slots: 0, elrmult: 1, srmult: 1.1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T1C Compass', image: 'images/Compass1C.png', slots: 0, elrmult: 1, srmult: 1.05, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: '3 Slot', image: 'images/RandomLeg.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4L SIAB', image: 'images/SIAB4L.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 100, chickmult: 1 },
-    { name: 'T4E SIAB', image: 'images/SIAB4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 90, chickmult: 1 },
-    { name: 'T4R SIAB', image: 'images/SIAB4R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 80, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+const itemsMetronome = [
+    metronome('T4L Metro', 3, 1.35),
+    metronome('T4E Metro', 2, 1.3),
+    metronome('T4R Metro', 1, 1.27),
+    metronome('T4C Metro', 0, 1.25),
+    metronome('T3E Metro', 2, 1.2),
+    threeSlot(),
+    metronome('T3R Metro', 1, 1.17),
+    metronome('T3C Metro', 0, 1.15),
+    metronome('T2R Metro', 1, 1.12),
+    metronome('T2C Metro', 0, 1.1),
+    metronome('T1C Metro', 0, 1.05),
+    ...boostedSIABs(),
+    empty()
+];
+
+const itemsCompass = [
+    compass('T4L Compass', 2, 1.5),
+    compass('T4E Compass', 2, 1.4),
+    compass('T4R Compass', 1, 1.35),
+    compass('T4C Compass', 0, 1.3),
+    compass('T3R Compass', 1, 1.22),
+    compass('T3C Compass', 0, 1.2),
+    compass('T2C Compass', 0, 1.1),
+    compass('T1C Compass', 0, 1.05),
+    threeSlot(),
+    ...boostedSIABs(),
+    empty()
 ];
 
 const itemsGusset = [
-    { name: 'T4L Gusset', image: 'images/Gusset4L.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.25 },
-    { name: 'T4E Gusset', image: 'images/Gusset4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.22 },
-    { name: 'T2E Gusset', image: 'images/Gusset2E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.12 },
-    { name: '3 Slot', image: 'images/RandomLeg.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Gusset', image: 'images/Gusset4C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.2 },
-    { name: 'T3R Gusset', image: 'images/Gusset3R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.16 },
-    { name: 'T3C Gusset', image: 'images/Gusset3C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.15 },
-    { name: 'T2C Gusset', image: 'images/Gusset2C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.1 },
-    { name: 'T1C Gusset', image: 'images/Gusset1C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1.05 },
-    { name: 'T4L SIAB', image: 'images/SIAB4L.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 100, chickmult: 1 },
-    { name: 'T4E SIAB', image: 'images/SIAB4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 90, chickmult: 1 },
-    { name: 'T4R SIAB', image: 'images/SIAB4R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 80, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+    gusset('T4L Gusset', 3, 1.25),
+    gusset('T4E Gusset', 2, 1.22),
+    gusset('T2E Gusset', 2, 1.12),
+    threeSlot(),
+    gusset('T4C Gusset', 0, 1.2),
+    gusset('T3R Gusset', 1, 1.16),
+    gusset('T3C Gusset', 0, 1.15),
+    gusset('T2C Gusset', 0, 1.1),
+    gusset('T1C Gusset', 0, 1.05),
+    ...boostedSIABs(),
+    empty()
 ];
 
-const itemsDefl = [
-    { name: 'T4L Defl.', image: 'images/Deflector4L.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 20, siabPercent: 0, chickmult: 1 },
-    { name: 'T4E Defl.', image: 'images/Deflector4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 19, siabPercent: 0, chickmult: 1 },
-    { name: 'T4R Defl.', image: 'images/Deflector4R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 17, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Defl.', image: 'images/Deflector4C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 15, siabPercent: 0, chickmult: 1 },
-    { name: 'T3R Defl.', image: 'images/Deflector3R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 13, siabPercent: 0, chickmult: 1 },
-    { name: 'T3C Defl.', image: 'images/Deflector3C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 12, siabPercent: 0, chickmult: 1 },
-    { name: 'T2C Defl.', image: 'images/Deflector2C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 8, siabPercent: 0, chickmult: 1 },
-    { name: 'T1C Defl.', image: 'images/Deflector1C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 5, siabPercent: 0, chickmult: 1 },
-    { name: '3 Slot', image: 'images/RandomLeg.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+const itemsDeflector = [
+    ...deflectors(),
+    threeSlot(),
+    empty()
 ];
 
-const itemsChal = [
-    { name: 'T4L Chalice', image: 'images/Chalice4L.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1.4, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4E Chalice', image: 'images/Chalice4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1.35, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Chalice', image: 'images/Chalice4C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.3, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3E Chalice', image: 'images/Chalice3E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1.25, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3R Chalice', image: 'images/Chalice3R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1.23, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3C Chalice', image: 'images/Chalice3C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.2, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T2E Chalice', image: 'images/Chalice2E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1.15, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T2C Chalice', image: 'images/Chalice2C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T1C Chalice', image: 'images/Chalice1C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.05, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+const itemsChalice = [
+    chalice('T4L Chalice', 3, 1.4),
+    chalice('T4E Chalice', 2, 1.35),
+    chalice('T4C Chalice', 0, 1.3),
+    chalice('T3E Chalice', 2, 1.25),
+    chalice('T3R Chalice', 1, 1.23),
+    chalice('T3C Chalice', 0, 1.2),
+    chalice('T2E Chalice', 2, 1.15),
+    chalice('T2C Chalice', 0, 1.1),
+    chalice('T1C Chalice', 0, 1.05),
+    empty()
 ];
 
 const itemsMonocle = [
-    { name: 'T4L Monocle', image: 'images/Monocle4L.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1.3, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4E Monocle', image: 'images/Monocle4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1.25, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Monocle', image: 'images/Monocle4C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.2, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T3C Monocle', image: 'images/Monocle3C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.15, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T2C Monocle', image: 'images/Monocle2C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'T1C Monocle', image: 'images/Monocle1C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1.05, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+    monocle('T4L Monocle', 3, 1.3),
+    monocle('T4E Monocle', 2, 1.25),
+    monocle('T4C Monocle', 0, 1.2),
+    monocle('T3C Monocle', 0, 1.15),
+    monocle('T2C Monocle', 0, 1.1),
+    monocle('T1C Monocle', 0, 1.05),
+    empty()
 ];
 
-const itemsIHRDefl = [
-    { name: 'T4L Defl.', image: 'images/Deflector4L.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 20, siabPercent: 0, chickmult: 1 },
-    { name: 'T4E Defl.', image: 'images/Deflector4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 19, siabPercent: 0, chickmult: 1 },
-    { name: 'T4R Defl.', image: 'images/Deflector4R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 17, siabPercent: 0, chickmult: 1 },
-    { name: 'T4C Defl.', image: 'images/Deflector4C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 15, siabPercent: 0, chickmult: 1 },
-    { name: 'T3R Defl.', image: 'images/Deflector3R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 13, siabPercent: 0, chickmult: 1 },
-    { name: 'T3C Defl.', image: 'images/Deflector3C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 12, siabPercent: 0, chickmult: 1 },
-    { name: 'T2C Defl.', image: 'images/Deflector2C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 8, siabPercent: 0, chickmult: 1 },
-    { name: 'T1C Defl.', image: 'images/Deflector1C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 5, siabPercent: 0, chickmult: 1 },
-    { name: '3 Slot', image: 'images/RandomLeg.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: '2 Slot', image: 'images/RandomEpic.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+const itemsIHRDeflector = [
+    ...deflectors(),
+    threeSlot(),
+    twoSlot(),
+    empty()
 ];
 
 const itemsIHRSIAB = [
-    { name: 'T4L SIAB', image: 'images/SIAB4L.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 100, chickmult: 1 },
-    { name: 'T4E SIAB', image: 'images/SIAB4E.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 90, chickmult: 1 },
-    { name: 'T4R SIAB', image: 'images/SIAB4R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 80, chickmult: 1 },
-    { name: 'T4C SIAB', image: 'images/SIAB4C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 70, chickmult: 1 },
-    { name: 'T3R SIAB', image: 'images/SIAB3R.png', slots: 1, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 60, chickmult: 1 },
-    { name: 'T3C SIAB', image: 'images/SIAB3C.png', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 50, chickmult: 1 },
-    { name: '3 Slot', image: 'images/RandomLeg.png', slots: 3, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: '2 Slot', image: 'images/RandomEpic.png', slots: 2, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 },
-    { name: 'Empty', image: 'https://staabass.netlify.app/images/C.gif', bgGif: 'https://staabass.netlify.app/images/C.gif', slots: 0, elrmult: 1, srmult: 1, ihrmult: 1, deflectorPercent: 0, siabPercent: 0, chickmult: 1 }
+    ...boostedSIABs(),
+    siab('T4C SIAB', 0, 70),
+    siab('T3R SIAB', 1, 60),
+    siab('T3C SIAB', 0, 50),
+    threeSlot(),
+    twoSlot(),
+    empty()
 ];
 
-const itemLabel1 = [
+const SET_HEADINGS = [
     { name: 'Boosted Arti. Set:' },
     { name: 'IHR Arti. Set:' }
 ];
-const itemLabel2 = [
-    { name: 'Boosted Arti. Set:' },
-    { name: 'IHR Artifact Set:' }
-];
-const tableLabels = [
-    { name: 'Player' },
-    { name: 'ELR' },
-    { name: 'SR' },
-    { name: 'Contr. Ratio' },
-    { name: 'Boost Order' },
-    { name: 'BTV' },
-    { name: 'Teamwork' },
-    { name: 'Completion Time' },
-    { name: 'CS' }
-];
 
-
-const itemLists = [itemLabel1, itemsDefl, itemsMetro, itemsComp, itemsGusset, itemLabel2, itemsIHRDefl, itemsIHRSIAB, itemsMonocle, itemsChal];
+// Item list for each dropdown, in row order; positions 0 and 5 are the set headings
+const itemLists = [null, itemsDeflector, itemsMetronome, itemsCompass, itemsGusset, null, itemsIHRDeflector, itemsIHRSIAB, itemsMonocle, itemsChalice];
 
 const artiQualArray = [[0, 0, 0, 0, 0, 0, 0, 0],
 [3, 0, 0, 0, 3, 1, 1, 0],
@@ -375,45 +380,45 @@ const artiQualArray = [[0, 0, 0, 0, 0, 0, 0, 0],
 [4, 2, 2, 1, 3, 4, 2, 2]];
 
 
-const deflTierLabels = ["T4L", "T4E", "T4R", "T4C"];
+const deflectorTierLabels = ["T4L", "T4E", "T4R", "T4C"];
 
-// When compass is swapped for "3 Slot", metro/gusset are the only slots still
+// When compass is swapped for "3 Slot", metronome/gusset are the only slots still
 // guaranteed to be legendary; otherwise compass joins them in that group.
-function legendaryGroupLabel(compBetter) {
-    return compBetter ? "T4L Metro/Gusset" : "T4L Metro/Compass/Gusset";
+function legendaryGroupLabel(threeSlotForCompass) {
+    return threeSlotForCompass ? "T4L Metro/Gusset" : "T4L Metro/Compass/Gusset";
 }
 
-function buildDeflTierScenario(deflIndex) {
-    const deflLabel = deflTierLabels[deflIndex];
+function buildDeflectorTierScenario(deflectorIndex) {
+    const deflectorLabel = deflectorTierLabels[deflectorIndex];
     return {
-        name: `All ${deflLabel} Defl. + Leggies`,
-        apply: (players, deflBetter = false, compBetter = false) => {
+        name: `All ${deflectorLabel} Defl. + Leggies`,
+        apply: (players, threeSlotForDeflector = false, threeSlotForCompass = false) => {
             players.forEach(player => {
-                player.artifacts[0] = deflBetter ? get3SlotItem(1) : itemLists[1][deflIndex];
+                player.artifacts[0] = threeSlotForDeflector ? get3SlotItem(1) : itemLists[1][deflectorIndex];
                 player.artifacts[1] = itemLists[2][0];
-                player.artifacts[2] = compBetter ? get3SlotItem(3) : itemLists[3][0];
+                player.artifacts[2] = threeSlotForCompass ? get3SlotItem(3) : itemLists[3][0];
                 player.artifacts[3] = itemLists[4][0];
             });
             handleArtifactChange(players);
         },
-        getName: (deflBetter, compBetter) => {
-            if (!deflBetter && !compBetter) return `All ${deflLabel} Defl. + Leggies`;
-            const parts = [deflBetter ? "3 Slot replacing Defl." : `${deflLabel} Defl.`];
-            if (compBetter) parts.push("3 Slot replacing Compass");
-            parts.push(legendaryGroupLabel(compBetter));
+        getName: (threeSlotForDeflector, threeSlotForCompass) => {
+            if (!threeSlotForDeflector && !threeSlotForCompass) return `All ${deflectorLabel} Defl. + Leggies`;
+            const parts = [threeSlotForDeflector ? "3 Slot replacing Defl." : `${deflectorLabel} Defl.`];
+            if (threeSlotForCompass) parts.push("3 Slot replacing Compass");
+            parts.push(legendaryGroupLabel(threeSlotForCompass));
             return parts.join(", ");
         }
     };
 }
 
 const scenarios = [
-    buildDeflTierScenario(0),
-    buildDeflTierScenario(1),
-    buildDeflTierScenario(2),
-    buildDeflTierScenario(3),
+    buildDeflectorTierScenario(0),
+    buildDeflectorTierScenario(1),
+    buildDeflectorTierScenario(2),
+    buildDeflectorTierScenario(3),
     {
         name: "Mixed Deflectors",
-        apply: (players, deflBetter = false, compBetter = false) => {
+        apply: (players, threeSlotForDeflector = false, threeSlotForCompass = false) => {
             const numPlayers = players.length;
             const b = Math.floor(numPlayers / 4);
             players.forEach((player, i) => {
@@ -423,18 +428,18 @@ const scenarios = [
                             i < 3 * b ? 2 : 3;
 
                 player.artifacts[1] = itemLists[2][0];
-                player.artifacts[2] = compBetter ? get3SlotItem(3) : itemLists[3][0];
+                player.artifacts[2] = threeSlotForCompass ? get3SlotItem(3) : itemLists[3][0];
                 player.artifacts[3] = itemLists[4][0];
 
-                player.artifacts[0] = deflBetter ? get3SlotItem(1) : itemLists[1][group];
+                player.artifacts[0] = threeSlotForDeflector ? get3SlotItem(1) : itemLists[1][group];
             });
             handleArtifactChange(players);
         },
-        getName: (deflBetter, compBetter) => {
-            if (!deflBetter && !compBetter) return "Mixed Deflectors";
-            const parts = [deflBetter ? "3 Slot replacing Defl." : "Mixed Defl."];
-            if (compBetter) parts.push("3 Slot replacing Compass");
-            parts.push(legendaryGroupLabel(compBetter));
+        getName: (threeSlotForDeflector, threeSlotForCompass) => {
+            if (!threeSlotForDeflector && !threeSlotForCompass) return "Mixed Deflectors";
+            const parts = [threeSlotForDeflector ? "3 Slot replacing Defl." : "Mixed Defl."];
+            if (threeSlotForCompass) parts.push("3 Slot replacing Compass");
+            parts.push(legendaryGroupLabel(threeSlotForCompass));
             return parts.join(", ");
         }
     }
@@ -444,213 +449,416 @@ const scenarios = [
 
 
 
-let maxCS = 0;
-let curentURLEncodeVer = 'v-5';
+let currentURLEncodeVer = 'v-5';
 let coopNameFromURL = null;
 let coopNameFromBot = false;
-const deflLinked = {}; // tracks whether each player's two defl slots are linked
-const siabLinked = {}; // tracks whether each player's boosted and IHR SIAB slots are linked
-const siabSlotMemo = {}; // remembers which boosted slot (2-4) holds the SIAB, so the
-                         // link survives that slot being set to 'Empty'
-const EMPTY_ITEM = 'Empty';
+// ─── PLAYERS LIST ─────────────────────────────────────────────────────────
+// One entry per player, in boost order, each with a permanent id. Edits go to this
+// list; the page, the simulation and the share link all read from it.
+//
+// Values are stored exactly as the inputs hold them: name/tokens/te are the raw
+// strings ("7.0" stays "7.0" in share links), and items[j - 1] is the
+// selected index of slot j's dropdown (-1 when nothing valid is selected).
+// Per-player link state lives here too:
+//   deflectorLinked   — the two deflector slots are linked
+//   siabLinked   — the boosted and IHR SIAB slots are linked
+//   siabSlotMemo — which boosted slot (2-4) holds the SIAB, so the link survives that
+//                  slot being set to 'Empty' (null when none)
+// The page is drawn from this list by render(); it holds nothing the list doesn't.
+const state = { players: [] };
+let nextPlayerId = 1;
 
-// Function to generate player inputs
-function generatePlayers(artiArray) {
-    numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-    const targetEggAmount = parseInt(document.getElementById('targetEggAmount').value, 10);
-    const eggUnit = document.getElementById('eggUnit').value;
-    const container = document.getElementById('playersContainer');
-    const currentPlayers = container.children.length;
-    const containerInfo = document.getElementById('infoContainer');
-    const containerInfo2 = document.getElementById('info2Container');
-    const savedElementArray = document.getElementById('savedPlayerContainer');
-    const containerRun = document.getElementById('runContainer');
-    const containerOptOrder = document.getElementById('optimizeOrderContainer');
-    const containerResults = document.getElementById('resultsContainer');
-    const table = document.getElementById('playersTable');
-    const tableCoop = document.getElementById('coopTable');
-    const run = document.getElementById('run');
-    const durUnit = document.getElementById('durUnit').value;
-    //const saveButton = document.getElementById('saveButton');
-    const btvtargetobj = document.getElementById('btvTarget');
-    const artiQual = document.getElementById('artiQual').selectedIndex;
-    const cxpToggle = document.getElementById('cxpToggle');
-    if (artiArray !== undefined) {
-        const artiNumbers = artiArray.split(/\s+/).filter(n => n !== '').map(Number);
-        numPlayers = artiNumbers.reduce((acc, curr) => acc + curr, 0);
+// A new player at position i: named "Player i", 6 tokens, colleggtibles on, with the
+// given #TE (Generated Player TE) and dropdown indices for slots 1-8 (the artifact
+// quality preset)
+function makePlayer(i, { te, items }) {
+    return {
+        id: nextPlayerId++,
+        name: `Player ${i}`, tokens: '6', te: sanitizeInputValue('number', te),
+        mirror: false, colleggtibles: true, sink: false, creator: false,
+        items: items.map((idx, k) => normalizeIndex(idx, slotList(k + 1).length)),
+        // A new row starts with its deflector slots linked. The SIAB link buttons show
+        // 🔗 but stay hidden and inactive until a boosted slot holds a SIAB.
+        deflectorLinked: true, siabLinked: false, siabSlotMemo: null,
+        siabButtonLinked: true, // what the SIAB link buttons show (🔗 / 🔓)
+        siabVisibleSlot: null   // boosted slot whose SIAB link button is shown, or null
+    };
+}
+
+// ── Contract settings ──
+// state.settings holds every contract setting, stored as its input holds it: number
+// boxes as their raw strings (so share links keep "7.0" as typed), toggles as booleans,
+// dropdowns as their selected index. A change to an input is written here before its
+// own handler runs; share links are read straight into here. The simulation, the share
+// link and the page all read settings from here.
+const SETTINGS = [
+    { key: 'chickenRunsMaxed', id: 'crtToggle', kind: 'check' },     // Chicken Runs maxed
+    { key: 'tokenValueMaxed', id: 'tokenToggle', kind: 'check' },    // Token value maxed
+    { key: 'generousGifts', id: 'GGToggle', kind: 'check' },         // Generous Gifts
+    { key: 'earlySwap', id: 'earlySwapToggle', kind: 'check' },
+    { key: 'newRuns', id: 'cxpToggle', kind: 'check' },              // New Runs (after 12/22/2025)
+    { key: 'joinDelay', id: 'crttime', kind: 'number' },             // join delay, seconds
+    { key: 'minPerTokenGift', id: 'mpft', kind: 'number' },          // min per token gift per player
+    { key: 'duration', id: 'duration', kind: 'number' },
+    { key: 'durUnit', id: 'durUnit', kind: 'select' },
+    { key: 'targetEggs', id: 'targetEggAmount', kind: 'number' },
+    { key: 'eggUnit', id: 'eggUnit', kind: 'select' },
+    { key: 'tokenTimer', id: 'tokenTimer', kind: 'number' },
+    { key: 'modifierMult', id: 'modifiers', kind: 'number' },
+    { key: 'modifierType', id: 'mod-name', kind: 'select' },
+    { key: 'btvTarget', id: 'btvTarget', kind: 'number' }
+];
+const SETTING_BY_KEY = Object.fromEntries(SETTINGS.map(d => [d.key, d]));
+const SETTING_BY_ID = Object.fromEntries(SETTINGS.map(d => [d.id, d]));
+// Each dropdown's option values, from the page's markup
+const SETTING_OPTIONS = Object.fromEntries(SETTINGS.filter(d => d.kind === 'select')
+    .map(d => [d.key, Array.from(document.getElementById(d.id).options).map(o => o.value)]));
+
+function readSettingInput(def) {
+    const el = document.getElementById(def.id);
+    if (def.kind === 'check') return el.checked;
+    if (def.kind === 'select') return el.selectedIndex;
+    return el.value;
+}
+
+// Sets a setting as its input would hold it, then the input
+function setSetting(key, value) {
+    const def = SETTING_BY_KEY[key];
+    const el = document.getElementById(def.id);
+    if (def.kind === 'check') {
+        state.settings[key] = !!value;
+        el.checked = value;
+    } else if (def.kind === 'select') {
+        state.settings[key] = normalizeIndex(value, SETTING_OPTIONS[key].length);
+        el.selectedIndex = value;
+    } else {
+        state.settings[key] = sanitizeInputValue('number', value);
+        el.value = value;
     }
-    if (numPlayers == 0)
-        return;
+}
 
-    if (numPlayers > 70) {
-        strCoopSize = `<h2>CoopSize too large`;
-        containerInfo.innerHTML = (strCoopSize);
-        return;
-    }
+// The option value a dropdown setting shows ('' when nothing is selected)
+function settingValue(key) {
+    const idx = state.settings[key];
+    return idx >= 0 ? SETTING_OPTIONS[key][idx] : '';
+}
 
-    //saveButton.hidden = false;
-    // Remove players
-    if (numPlayers < currentPlayers) {
-        for (let i = container.children.length - 1; i >= (numPlayers); i--) {
-            container.removeChild(container.children[i]);
-        }
-    }
+state.settings = Object.fromEntries(SETTINGS.map(d => [d.key, readSettingInput(d)]));
 
-    // Clear previous content
-    if (currentPlayers === 0) {
-        container.innerHTML = '';
-        containerInfo.innerHTML = '';
-        containerRun.innerHTML = '';
-        containerResults.innerHTML = '';
-        containerOptOrder.innerHTML = '';
+// Capture phase: runs before the input's own change handler (which re-runs the sim)
+document.addEventListener('change', e => {
+    const def = SETTING_BY_ID[e.target.id];
+    if (def) state.settings[def.key] = readSettingInput(def);
+}, true);
 
-        const str = document.createElement('div');
-        str.innerHTML = `<h1>Player Information`;
-        containerInfo.appendChild(str);
+// Item list behind slot j (1-4 boosted set, 5-8 IHR set)
+function slotList(j) {
+    return itemLists[j <= 4 ? j : j + 1];
+}
 
-        const str2 = document.createElement('div');
-        str2.innerHTML = `<h1>Results`;
-        containerResults.appendChild(str2);
-    }
-    table.innerHTML = '';
-    tableCoop.innerHTML = '';
+// ── Drawing the page ──
+// Rows are created once per player id and reused; render() puts them in list order and
+// writes every value from the list. Inputs are found inside their row by data-field.
+const rowById = new Map();
 
-    // Change existing players artis, if specified
+function playerRow(p) { return rowById.get(state.players[p].id); }
 
-    if (artiArray !== undefined) {
-        for (let i = 0; i < currentPlayers; i++) {
-            n = findDeflectorForPlayer(i, artiArray.split(/\s+/).filter(n => n !== '').map(Number));
-            defl1El = document.getElementById(`player${i}_item${1}`);
-            defl1El.selectedIndex = n;
-            defl2El = document.getElementById(`player${i}_item${5}`);
-            defl2El.selectedIndex = n;
-            setColor(defl1El);
-            setColor(defl2El);
-        }
-    }
+const LINK_BUTTON_CSS = `
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        font-size: 9px;
+        padding: 0px 3px;
+        cursor: pointer;
+        border-radius: 3px;
+        border: 1px solid rgba(255,255,255,0.2);
+        background: rgba(0,0,0,0.35);
+        color: var(--amber, #f59e0b);
+        width: auto;
+        line-height: 1.4;
+        z-index: 10;
+        pointer-events: all;
+    `;
 
-    // Generate player sections
-    for (let i = currentPlayers; i < numPlayers; i++) {
-        const playerDiv = document.createElement('div');
-        playerDiv.classList.add('player');
+function createPlayerRow(player) {
+    const playerDiv = document.createElement('div');
+    playerDiv.classList.add('player');
+    playerDiv.dataset.playerId = player.id;
 
-        // New Code: Create Up and Down buttons
-        playerDiv.setAttribute("id", `player-${i}`);
-        const strBO = document.createElement('label');
-        strBO.innerHTML = 'Move boost order:  ';
+    const moveLabel = document.createElement('label');
+    moveLabel.innerHTML = 'Move boost order:  ';
 
+    // Row controls carry a data-action; one delegated listener on #playersContainer
+    // handles them (see PLAYER ROW EVENTS), so nothing here captures a position.
+    const upButton = document.createElement("button");
+    upButton.textContent = '\u{02191}';
+    upButton.dataset.action = 'up';
 
-        const upButton = document.createElement("button");
-        upButton.textContent = '\u{02191}';
-        upButton.onclick = () => movePlayerUp(i);
+    const downButton = document.createElement("button");
+    downButton.textContent = '\u{02193}';
+    downButton.dataset.action = 'down';
 
-        const downButton = document.createElement("button");
-        downButton.textContent = '\u{02193}';
-        downButton.onclick = () => movePlayerDown(i);
+    const quickMoveLabel = document.createElement("label");
+    quickMoveLabel.textContent = 'Quick Move To Position: ';
+    quickMoveLabel.style.paddingLeft = '5px';
+    quickMoveLabel.style.paddingRight = '5px';
 
-        const quickMoveButton = document.createElement("label");
-        quickMoveButton.textContent = 'Quick Move To Postion: ';
-        quickMoveButton.style.paddingLeft = '5px';
-        quickMoveButton.style.paddingRight = '5px';
-        //quickMoveButton.onClick = () => movePlayerQuick(i);
+    const movePosition = document.createElement("input");
+    movePosition.type = "number";
+    movePosition.min = 1;
+    movePosition.style.width = '62px';
+    movePosition.dataset.action = 'quick-move';
 
-        const movePosition = document.createElement("input");
-        movePosition.type = "number";
-        movePosition.min = 1;
-        movePosition.value = i + 1;
-        movePosition.id = `MovePosition${i}`;
-        movePosition.style.width = '62px';
-        movePosition.onchange = () => movePlayerQuick(i);
+    playerDiv.appendChild(moveLabel);
+    playerDiv.appendChild(upButton);
+    playerDiv.appendChild(downButton);
+    playerDiv.appendChild(quickMoveLabel);
+    playerDiv.appendChild(movePosition);
 
-        playerDiv.appendChild(strBO);
-        playerDiv.appendChild(upButton);
-        playerDiv.appendChild(downButton);
-        playerDiv.appendChild(quickMoveButton);
-        playerDiv.appendChild(movePosition);
-        // New Code end
-
-        // Create a container for player information
-        const playerInfoDiv = document.createElement('div');
-        playerInfoDiv.classList.add('player-info');
-        playerInfoDiv.innerHTML = `
-            <label for="playerName${i}">Name:</label>
-            <input type="text" id="playerName${i}" value="Player ${i}" style="width:120px">
-            <label for="playerTokens${i}">Tokens:</label>
-            <input type="number" id="playerTokens${i}" min="0" value="6" max="12" onkeyup=enforceMinMax(this)>
-            <label for="playerMirror${i}">Mirror?:</label>
-            <input type="checkbox" id="playerMirror${i}">
-            <label for="Shipping-colleggtible${i}">Colleggtibles?:</label>
-            <input type="checkbox" id="Shipping-colleggtible${i}" checked="true">
-            <label for="Sink${i}" id="SinkLabel${i}">Sink?:</label>
-            <input type="checkbox" id="Sink${i}">
-            <label for="Creator${i}">Creator?:</label>
-            <input type="checkbox" id="Creator${i}">
-            <label for="playerTE${i}">#TE:</label>
-            <input type="number" id="playerTE${i}" min="0" value="10" max="999" onkeyup=enforceMinMax(this)>
+    // Each input sits inside its own label, so a label can only ever reach its own
+    // row's input.
+    const playerInfoDiv = document.createElement('div');
+    playerInfoDiv.classList.add('player-info');
+    playerInfoDiv.innerHTML = `
+            <label>Name: <input type="text" data-field="name" style="width:120px"></label>
+            <label>Tokens: <input type="number" data-field="tokens" min="0" max="12" data-enforce="int"></label>
+            <label>Mirror?: <input type="checkbox" data-field="mirror"></label>
+            <label>Colleggtibles?: <input type="checkbox" data-field="colleggtibles"></label>
+            <label>Sink?: <input type="checkbox" data-field="sink"></label>
+            <label>Creator?: <input type="checkbox" data-field="creator"></label>
+            <label>#TE: <input type="number" data-field="te" min="0" max="999" data-enforce="int"></label>
         `;
 
-        const itemsGrid = document.createElement('div');
-        itemsGrid.classList.add('itemsGrid');
-
-
-        offset = 0;
-        itemLists.forEach((itemList, index) => {
-            if (index == 0 || index == 5) {
-                const itemDiv = document.createElement('div');
-                itemDiv.innerHTML = `
-                    <label for="player${i}_item${index + 1 - offset}">${itemLabel1[offset].name}</label>
+    const itemsGrid = document.createElement('div');
+    itemsGrid.classList.add('itemsGrid');
+    let offset = 0;
+    itemLists.forEach((itemList, index) => {
+        const itemDiv = document.createElement('div');
+        if (index === 0 || index === 5) {
+            // Set heading ("Boosted Arti. Set:"), not tied to one input
+            itemDiv.innerHTML = `
+                    <label>${SET_HEADINGS[offset].name}</label>
                 `;
-                itemsGrid.appendChild(itemDiv);
-                offset += 1;
-            } else {
-                const itemDiv = document.createElement('div');
-                itemDiv.classList.add('item');
-                itemDiv.innerHTML = `
-                        <select id="player${i}_item${index + 1 - offset}" name="player${i}_items" onchange="updateImage(${i}, ${index + 1 - offset})">
+            offset += 1;
+        } else {
+            const j = index + 1 - offset;
+            itemDiv.classList.add('item');
+            itemDiv.innerHTML = `
+                        <select data-field="item${j}">
                         ${itemList.map(item => `<option value="${item.name}">${item.name}</option>`).join('')}
                         
                     </select>
                 `;
-                itemsGrid.appendChild(itemDiv);
+            const sel = itemDiv.querySelector('select');
+            sel.style.backgroundColor = '#fef941';
+            sel.style.color = '#333';
+            sel.style.borderRadius = '5px';
+            sel.style.width = '130px';
+            sel.style.textAlign = 'center';
+            sel.style.alignSelf = 'center';
+
+            if (j === 1) {
+                // Deflector link button over item1
+                const btn = document.createElement('button');
+                btn.style.cssText = LINK_BUTTON_CSS;
+                btn.dataset.action = 'defl-link';
+                itemDiv.style.position = 'relative';
+                itemDiv.appendChild(btn);
+            } else if (j >= 2 && j <= 4) {
+                // SIAB link button over each boosted slot that could hold a SIAB, in a
+                // wrapper that render() shows only for the slot holding it
+                const btn = document.createElement('button');
+                btn.style.cssText = LINK_BUTTON_CSS;
+                btn.dataset.action = 'siab-link';
+                itemDiv.style.position = 'relative';
+                const wrapper = document.createElement('div');
+                wrapper.classList.add('siab-link-wrap');
+                wrapper.dataset.slot = j;
+                wrapper.style.cssText = 'display:none; position:absolute; top:0; left:0; z-index:10;';
+                wrapper.appendChild(btn);
+                itemDiv.appendChild(wrapper);
             }
-
-        });
-
-        const imageContainer = document.createElement('div');
-        imageContainer.classList.add('imageContainer');
-        imageContainer.id = `imageContainer${i}`;
-        playerDiv.appendChild(imageContainer);
-
-        playerDiv.appendChild(playerInfoDiv); // Add player info row
-        playerDiv.appendChild(itemsGrid);
-        container.appendChild(playerDiv);
-
-
-
-
-        // Change color of generated lists. Not sure why it's not working when the list is generated
-        for (let j = 1; j <= 4; j++) {
-            const selectElement = document.getElementById(`player${i}_item${j}`);
-            selectElement.style.backgroundColor = '#fef941';
-            selectElement.style.color = '#333';
         }
-        for (let j = 5; j <= 8; j++) {
-            const selectElement = document.getElementById(`player${i}_item${j}`);
-            selectElement.style.backgroundColor = '#fef941';
-            selectElement.style.color = '#333';
-        }
+        itemsGrid.appendChild(itemDiv);
+    });
+
+    playerDiv.appendChild(playerInfoDiv);
+    playerDiv.appendChild(itemsGrid);
+    return playerDiv;
+}
+
+// Writes one player into its row. Only values that differ are written, so an input
+// being typed in keeps its caret.
+function writeRow(row, player, position, newRuns) {
+    const field = name => row.querySelector(`[data-field="${name}"]`);
+    for (const name of ['name', 'tokens', 'te']) {
+        const el = field(name);
+        if (el.value !== player[name]) el.value = player[name];
     }
-
-    // Add or remove sink option depending on seasonal or leggacy
-    let cxpVal = cxpToggle.checked;
-    if (cxpVal) {
-        for (let i = 0; i < numPlayers; i++) {
-            document.getElementById(`Sink${i}`).hidden = cxpVal;
-            document.getElementById(`SinkLabel${i}`).hidden = cxpVal;
-        }
+    for (const name of CHECK_FIELDS) field(name).checked = player[name];
+    for (let j = 1; j <= 8; j++) {
+        const el = field('item' + j);
+        if (el.selectedIndex !== player.items[j - 1]) el.selectedIndex = player.items[j - 1];
+        setColor(el);
     }
+    const movePosition = row.querySelector('[data-action="quick-move"]');
+    if (movePosition.value !== String(position + 1)) movePosition.value = position + 1;
 
-    // GenerateCoopTable
+    // Sink? only applies to Old Runs
+    const sink = field('sink');
+    sink.hidden = newRuns;
+    sink.closest('label').hidden = newRuns;
+
+    const deflectorButton = row.querySelector('[data-action="defl-link"]');
+    deflectorButton.textContent = player.deflectorLinked ? '🔗' : '🔓';
+    deflectorButton.title = player.deflectorLinked ? 'Defl. slots linked — click to unlink' : 'Defl. slots unlinked — click to link';
+    deflectorButton.style.color = player.deflectorLinked ? 'var(--amber, #f59e0b)' : 'var(--text-muted, #888)';
+
+    const linked = player.siabButtonLinked;
+    row.querySelectorAll('.siab-link-wrap').forEach(wrap => {
+        wrap.style.display = +wrap.dataset.slot === player.siabVisibleSlot ? '' : 'none';
+        const b = wrap.querySelector('button');
+        b.textContent = linked ? '🔗' : '🔓';
+        b.title = linked ? 'SIAB slots linked — click to unlink' : 'SIAB slots unlinked — click to link';
+        b.style.color = linked ? 'var(--amber, #f59e0b)' : 'var(--text-muted, #888)';
+        b.style.background = 'rgba(0,0,0,0.35)';
+    });
+}
+
+// Makes the page match the list: removes rows of players who are gone, creates rows for
+// new players, puts rows in list order, and writes every row's values.
+function render() {
+    const container = document.getElementById('playersContainer');
+    const live = new Set(state.players.map(p => p.id));
+    for (const [id, row] of rowById) {
+        if (!live.has(id)) { row.remove(); rowById.delete(id); }
+    }
+    const newRuns = state.settings.newRuns;
+    state.players.forEach((player, i) => {
+        let row = rowById.get(player.id);
+        if (!row) { row = createPlayerRow(player); rowById.set(player.id, row); }
+        // Move only rows that are out of place (moving a row would blur a focused input)
+        if (container.children[i] !== row) container.insertBefore(row, container.children[i] || null);
+        writeRow(row, player, i, newRuns);
+    });
+}
+
+// The option value (artifact name) slot j shows: '' when nothing valid is selected
+function slotValue(player, j) {
+    const idx = player.items[j - 1];
+    return idx >= 0 ? slotList(j)[idx].name : '';
+}
+
+// What a <select> ends up holding when its selectedIndex is set to v
+function normalizeIndex(v, length) {
+    let n = Math.trunc(Number(v));
+    if (Number.isNaN(n)) n = 0;
+    return n >= 0 && n < length ? n : -1;
+}
+
+// What an <input> ends up holding when its value is set to v (HTML value sanitization)
+function sanitizeInputValue(type, v) {
+    const str = String(v);
+    if (type === 'number') return /^-?(?:\d+|\d*\.\d+)(?:[eE][-+]?\d+)?$/.test(str) ? str : '';
+    return str.replace(/[\r\n]/g, '');
+}
+
+const NUMBER_FIELDS = new Set(['tokens', 'te']);
+const CHECK_FIELDS = new Set(['mirror', 'colleggtibles', 'sink', 'creator']);
+
+// Sets one of player p's fields, stored as its input would hold it (render() draws it)
+function setPlayerField(p, field, value) {
+    const player = state.players[p];
+    if (!player) return;
+    player[field] = CHECK_FIELDS.has(field)
+        ? !!value
+        : sanitizeInputValue(NUMBER_FIELDS.has(field) ? 'number' : 'text', value);
+}
+
+// Sets slot j of player p to dropdown index idx, as the select would hold it
+function setSlot(p, j, idx) {
+    const player = state.players[p];
+    if (player) player.items[j - 1] = normalizeIndex(idx, slotList(j).length);
+}
+// Function to generate player inputs
+// run: false skips the final Run(), for callers that run the sim themselves afterwards
+// Sets the coop to the size in the coop-size box (or, with artiArray, the total of the
+// Quick Deflector counts) and builds empty results tables for it.
+// run: false skips the final Run(), for callers that run the sim themselves afterwards
+function generatePlayers(artiArray, { run = true } = {}) {
+    const deflectorCounts = artiArray === undefined ? null : parseCounts(artiArray);
+    const numPlayers = acceptCoopSize(deflectorCounts);
+    if (numPlayers === null) return;
+
+    const wasEmpty = state.players.length === 0;
+    // New players get Generated Player TE and the artifact quality preset; render() (in
+    // Run) drops and creates the rows
+    setCoopSize(numPlayers, {
+        te: document.getElementById('numTEDefault').value,
+        items: artiQualArray[document.getElementById('artiQual').selectedIndex]
+    });
+    if (wasEmpty) showSectionHeadings();
+    if (deflectorCounts) applyDeflectorCounts(deflectorCounts);
+
+    buildCoopTable();
+    buildPlayersTable(numPlayers);
+    document.getElementById('numPlayers').value = numPlayers;
+
+    if (run) updateResults(); // draws the rows first
+}
+
+// "5 0 1" → [5, 0, 1]
+function parseCounts(text) {
+    return text.split(/\s+/).filter(n => n !== '').map(Number);
+}
+
+// The coop size asked for, or null when it's rejected: the coop stays as it is and the
+// coop-size box goes back to its size
+function acceptCoopSize(deflectorCounts) {
+    const coopSizeBox = document.getElementById('numPlayers');
+    const numPlayers = deflectorCounts
+        ? deflectorCounts.reduce((acc, curr) => acc + curr, 0)
+        : parseInt(coopSizeBox.value, 10);
+    if (!(numPlayers >= 1)) {
+        coopSizeBox.value = state.players.length;
+        return null;
+    }
+    if (numPlayers > 70) {
+        document.getElementById('infoContainer').innerHTML = `<h2>CoopSize too large`;
+        coopSizeBox.value = state.players.length;
+        return null;
+    }
+    return numPlayers;
+}
+
+// "Player Information" and "Results" headings, written when the first players appear
+function showSectionHeadings() {
+    const containerInfo = document.getElementById('infoContainer');
+    const containerResults = document.getElementById('resultsContainer');
+    document.getElementById('playersContainer').innerHTML = '';
+    containerInfo.innerHTML = '';
+    containerResults.innerHTML = '';
+
+    const infoHeading = document.createElement('div');
+    infoHeading.innerHTML = `<h1>Player Information`;
+    containerInfo.appendChild(infoHeading);
+
+    const resultsHeading = document.createElement('div');
+    resultsHeading.innerHTML = `<h1>Results`;
+    containerResults.appendChild(resultsHeading);
+}
+
+// Quick Deflector Input: each player's deflector (both sets) from the counts, by position
+function applyDeflectorCounts(deflectorCounts) {
+    for (let i = 0; i < state.players.length; i++) {
+        const n = findDeflectorForPlayer(i, deflectorCounts);
+        setSlot(i, 1, n);
+        setSlot(i, 5, n);
+    }
+}
+
+// Empty coop results table: a header and one row of six cells
+function buildCoopTable() {
     const tableHeaderCoop = `<tr>
         <th>Production Rate (q/hr)</th>
         <th>Completion Time</th>
@@ -659,51 +867,16 @@ function generatePlayers(artiArray) {
         <th>Deflector Boost</th>
         <th>Unused Deflector %</th>
     </tr>`;
-    const tableRowsCoop = [];
+    document.getElementById('coopTable').innerHTML = tableHeaderCoop + '<tr>' + '<td></td>'.repeat(6) + '</tr>';
+}
 
-    rowCoop = `<tr>`;
-    for (let i = 0; i < 6; i++) {
-        rowCoop += `<td></td>`;
-    }
-    rowCoop += `</tr>`;
-    tableRowsCoop.push(rowCoop);
-
-    tableCoop.innerHTML = tableHeaderCoop + tableRowsCoop.join('');
-
-    // Generate table
-    /*const tableHeader = `<tr>
-        <th>Player</th>
-        <th>TE</th>
-        <th>elr (q/hr)</th>
-        <th>sr (q/hr)</th>
-        <th>Population</th>
-        <th>Contr. Ratio</th>
-        <th>Pre-Boost / Time Boosting <span class="info-tip info-tip--down" data-tip="Pre-Boost: time from coop start until the player's boost begins. Time Boosting: time from boost start until habs are full (or time to fill habs naturally if max was reached before boosting).">?</span></th>
-        <th>BTV / complTime</th>
-        <th>Teamwork</th>
-        <th>CS</th>
-    </tr>`;*/
+// Empty players results table: a header and one row per player
+function buildPlayersTable(numPlayers) {
     const tableHeader = `<tr>${tableColumns.map(col => `<th>${col}</th>`).join('')}</tr>`;
 
     const tableRows = [];
-    /*for (let i = 0; i < numPlayers; i++) {
-        const row = `<tr>
-        <td id="playerNameTable${i}">Player ${i}</td>
-        ${items.map(() => `<td></td>`).join('')}
-    </tr>`;
-        tableRows.push(row);
-    }*/
-    /*
     for (let i = 0; i < numPlayers; i++) {
-        const row = `<tr>
-        <td id="playerNameTable${i}">Player ${i}</td>
-        ${Array.from({ length: tableColumns.length - 1 }, () => `<td></td>`).join('')}
-    </tr>`;
-        tableRows.push(row);
-    }
-    */
-    for (let i = 0; i < numPlayers; i++) {
-        const cells = tableColumns.map((col, index) => {
+        const cells = tableColumns.map((_, index) => {
             if (index === 0) {
                 return `<td id="playerNameTable${i}">Player ${i}</td>`;
             }
@@ -712,13 +885,15 @@ function generatePlayers(artiArray) {
             }
             return `<td></td>`;
         }).join('');
-
-        const row = `<tr>${cells}</tr>`;
-        tableRows.push(row);
+        tableRows.push(`<tr>${cells}</tr>`);
     }
 
-    table.innerHTML = tableHeader + tableRows.join('');
+    document.getElementById('playersTable').innerHTML = tableHeader + tableRows.join('');
+}
 
+// "More Info & Assumptions" text (static)
+function showAssumptions() {
+    let assumptionsHTML;
     const optimizerSummaryText = `
         The optimizer follows:
         • Anchoring the first player and sweeps their token count independently
@@ -733,7 +908,7 @@ function generatePlayers(artiArray) {
         Currently, this only works on fast PCs and crashes on phones. 
         `;
 
-    strinfo = '<b><u>Valid for cxp-v0.2.0</u></b>' + "<br />" + 'Current Colleggtibles Assumed (If Checked): +5% Shipping, +5% Shipping, +5% IHR, +5% Layrate, +5% Layrate, +5% Hab Capacity' + "<br />"
+    assumptionsHTML = '<b><u>Valid for cxp-v0.2.0</u></b>' + "<br />" + 'Current Colleggtibles Assumed (If Checked): +5% Shipping, +5% Shipping, +5% IHR, +5% Layrate, +5% Layrate, +5% Hab Capacity' + "<br />"
         + '<b><u>Assumptions:</u></b> 50x tach. boost assumed prior to boost. coopSize = maxCoopSize. All players present for token farming, '
         + 'all players check in immediately when finished boosting and update artis, and check in right at completion. Offline IHR, and token farming always assumed; shiny deflectors are equipped with life stones during boosting, and quant / tach after boosting '
         + '(these will overshoot CS predictions a bit).  ' + "<br />" + '<b><u>Boosting Assumptions(no mirror): </u></b>' + "<br />" + ' < 2 token or > 12 tokens = 50x tach, '
@@ -757,56 +932,11 @@ function generatePlayers(artiArray) {
         + "Equipping a deflector and SIAB in the IHR set models them running past boost instead and disables this credit."
         + "<br /><b><u>Creator</b></u><br /> Creators do not get btv penalized during Join Delay time. Additionally, if Join Delay time is very long, and the creator(s) is at the top of the boost list, they could boost before Join Delay time is complete. If everyone is a creator, no one loses btv during Join Delay, and Join Delay time is ignored."
         + "<br /><b><u>Token Optimization</b></u><br /> It is impossible to search through all possible token values for any moderate coopSize. <br /> " + optimizerSummaryText.trim();
-    containerInfo2.style.whiteSpace = "pre-wrap";
-    containerInfo2.innerHTML = strinfo;
-
-    // Add listeners
-    onPlayersGenerated();
-
-    if (artiArray === undefined) {
-        // Set default arti Quality
-        for (let i = currentPlayers; i < numPlayers; i++) {
-            // Add listeners to each player
-            document.getElementById(`playerName${i}`).onchange = () => Run();
-            document.getElementById(`playerTokens${i}`).onchange = () => Run();
-            document.getElementById(`playerMirror${i}`).onchange = () => Run();
-            document.getElementById(`Shipping-colleggtible${i}`).onchange = () => Run();
-            document.getElementById(`Sink${i}`).onchange = () => Run();
-            document.getElementById(`Creator${i}`).onchange = () => Run();
-            selectElement = document.getElementById(`playerTE${i}`);
-            selectElement.onchange = () => Run();
-            selectElement.value = document.getElementById('numTEDefault').value;
-            for (let j = 1; j < 5; j++) {
-                selectElement = document.getElementById(`player${i}_item${j}`);
-                selectElement.onchange = null; // Run() called after sync in addEventListener
-                selectElement.selectedIndex = artiQualArray[artiQual][j - 1];
-                setColor(selectElement);
-            }
-            for (let j = 5; j < 9; j++) {
-                selectElement = document.getElementById(`player${i}_item${j}`);
-                selectElement.onchange = null; // Run() called after sync in addEventListener
-                selectElement.selectedIndex = artiQualArray[artiQual][j - 1];
-                setColor(selectElement);
-            }
-        }
-    } else {
-        for (let i = currentPlayers; i < numPlayers; i++) {
-            n = findDeflectorForPlayer(i, artiArray.split(/\s+/).filter(n => n !== '').map(Number));
-            defl1El = document.getElementById(`player${i}_item${1}`);
-            defl1El.selectedIndex = n;
-            defl2El = document.getElementById(`player${i}_item${5}`);
-            defl2El.selectedIndex = n;
-            setColor(defl1El);
-            setColor(defl2El);
-        }
-        // Reset number of players based on number of typed players
-        document.getElementById('numPlayers').value = numPlayers;
-    }
-
-
-    // Run
-    Run();
+    const assumptionsContainer = document.getElementById('info2Container');
+    assumptionsContainer.style.whiteSpace = "pre-wrap";
+    assumptionsContainer.innerHTML = assumptionsHTML;
 }
+showAssumptions();
 
 
 // Saved Ref CS values, keyed by player name (duplicate names keep a value each, in
@@ -927,7 +1057,7 @@ button.addEventListener("click", () => {
         }
 
         // Save current final value against the player it belongs to
-        const refName = document.getElementById(`playerName${idx}`)?.value ?? `Player ${idx}`;
+        const refName = state.players[idx]?.name ?? `Player ${idx}`;
         if (!referenceCS.has(refName)) referenceCS.set(refName, []);
         referenceCS.get(refName).push(finalValue);
         refCell.textContent = finalValue;
@@ -957,7 +1087,7 @@ button.addEventListener("click", () => {
     }
 
     // Run to clear any other displays if needed
-    Run();
+    updateResults();
 });
 // Remove reference column and reset differences
 
@@ -972,208 +1102,74 @@ function findDeflectorForPlayer(n, artiNumbers) {
     }
 }
 
+// Moves the player at position `from` to position `to`. movePlayer(), sortPlayers() and
+// setCoopSize() are the only functions that change the list's order or length.
+function movePlayer(from, to) {
+    const [player] = state.players.splice(from, 1);
+    state.players.splice(to, 0, player);
+    render();
+    updateResults();
+}
+
+// Keeps the first n players and adds new ones made by makePlayer() from `defaults`.
+function setCoopSize(n, defaults) {
+    state.players.splice(n);
+    for (let i = state.players.length; i < n; i++) state.players.push(makePlayer(i, defaults));
+}
+
 function movePlayerUp(i) {
-    const playersContainer = document.getElementById("playersContainer");
-    if (i > 0) {
-        const playerDiv = playersContainer.children[i];
-        playersContainer.insertBefore(playerDiv, playersContainer.children[i - 1]);
-
-        const upButton = playerDiv.children[1];//querySelector('button:first-child');
-        const downButton = playerDiv.children[2]; //.querySelector('button:last-child');
-        const movePosition = playerDiv.children[4];
-        upButton.onclick = () => movePlayerUp(i - 1);
-        downButton.onclick = () => movePlayerDown(i - 1);
-        movePosition.onchange = () => movePlayerQuick(i - 1);
-
-
-        const playerDiv2 = playersContainer.children[i];
-        const upButton2 = playerDiv2.children[1]; //.querySelector('button:first-child');
-        const downButton2 = playerDiv2.children[2]; //.querySelector('button:last-child');
-        const movePosition2 = playerDiv2.children[4];
-        upButton2.onclick = () => movePlayerUp(i);
-        downButton2.onclick = () => movePlayerDown(i);
-        movePosition2.onchange = () => movePlayerQuick(i);
-
-        // Reset id's
-        for (let j = 1; j < 9; j++) {
-            swapID(`player${i}_item${j}`, `player${i - 1}_item${j}`);
-        }
-        swapID(`playerName${i}`, `playerName${i - 1}`);
-        swapID(`playerTokens${i}`, `playerTokens${i - 1}`);
-        swapID(`playerMirror${i}`, `playerMirror${i - 1}`);
-        swapID(`Shipping-colleggtible${i}`, `Shipping-colleggtible${i - 1}`);
-        swapID(`Sink${i}`, `Sink${i - 1}`);
-        swapID(`Creator${i}`, `Creator${i - 1}`);
-        swapID(`playerTE${i}`, `playerTE${i - 1}`);
-        swapPlayerState(i, i - 1);
-        const container = document.getElementById('playersContainer');
-        const playerDivs = Array.from(container.children);
-        playerDivs[i].id = `player2-${i}`;
-        playerDivs[i - 1].id = `player-${i - 1}`;
-        playerDivs[i].id = `player-${i}`;
-        playerDivs[i].children[4].value = i + 1;
-        playerDivs[i - 1].children[4].value = i;
-
-        Run();
-    }
+    if (i > 0) movePlayer(i, i - 1);
 }
-
-function swapID(id1, id2) {
-    const el1 = document.getElementById(id1);
-    const el2 = document.getElementById(id2);
-    if (!el1 || !el2) return;
-
-    // Labels point at an id ("for"), not at an element, and they stay in their own row.
-    // Swap them too, or clicking a label's text toggles the other player's input.
-    const labels1 = Array.from(document.querySelectorAll(`label[for="${id1}"]`));
-    const labels2 = Array.from(document.querySelectorAll(`label[for="${id2}"]`));
-
-    const tempID = el1.id;
-    el1.id = el2.id;
-    el2.id = tempID;
-
-    labels1.forEach(l => { l.htmlFor = id2; });
-    labels2.forEach(l => { l.htmlFor = id1; });
-}
-
-// Element ids are positional (player0_ = first in boost order). Moving players swaps
-// the ids above; this swaps everything else keyed by position, so it follows the player:
-// the link buttons' ids and their linked/unlinked state.
-function swapPlayerState(a, b) {
-    swapID(`deflLink${a}`, `deflLink${b}`);
-    for (let j = 2; j <= 4; j++) {
-        swapID(`siabLink${a}_${j}`, `siabLink${b}_${j}`);
-        swapID(`siabLinkWrap${a}_${j}`, `siabLinkWrap${b}_${j}`);
-    }
-    swapID(`imageContainer${a}`, `imageContainer${b}`);
-    swapID(`MovePosition${a}`, `MovePosition${b}`);
-    // Shown/hidden by position; if it stays behind, shrinking the coop after a move
-    // deletes the label a remaining row expects, and the next show/hide throws.
-    swapID(`SinkLabel${a}`, `SinkLabel${b}`);
-    for (const state of [deflLinked, siabLinked, siabSlotMemo]) {
-        const hasA = a in state, hasB = b in state;
-        const valA = state[a], valB = state[b];
-        if (hasB) state[a] = valB; else delete state[a];
-        if (hasA) state[b] = valA; else delete state[b];
-    }
-}
-
-// Current position of the player an element belongs to, read from its id at event
-// time. Handlers must use this, not the index captured when they were created, which
-// goes stale as soon as players are reordered.
-function playerIndexOf(el) {
-    const m = el.id.match(/^(?:player|deflLink|siabLink)(\d+)/);
-    return m ? parseInt(m[1], 10) : -1;
-}
-
 
 function movePlayerDown(i) {
-    const playersContainer = document.getElementById("playersContainer");
-    if (i < playersContainer.children.length - 1) {
-        const playerDiv = playersContainer.children[i];
-        playersContainer.insertBefore(playerDiv.nextSibling, playerDiv);
-
-        const upButton = playerDiv.children[1];
-        const downButton = playerDiv.children[2];
-        const movePosition = playerDiv.children[4];
-        upButton.onclick = () => movePlayerUp(i + 1);
-        downButton.onclick = () => movePlayerDown(i + 1);
-        movePosition.onchange = () => movePlayerQuick(i + 1);
-
-        const playerDiv2 = playersContainer.children[i];
-        const upButton2 = playerDiv2.children[1];
-        const downButton2 = playerDiv2.children[2];
-        const movePosition2 = playerDiv2.children[4];
-        upButton2.onclick = () => movePlayerUp(i);
-        downButton2.onclick = () => movePlayerDown(i);
-        movePosition2.onchange = () => movePlayerQuick(i);
-
-        // Reset id's
-        for (let j = 1; j < 9; j++) {
-            swapID(`player${i}_item${j}`, `player${i + 1}_item${j}`);
-        }
-        swapID(`playerName${i}`, `playerName${i + 1}`);
-        swapID(`playerTokens${i}`, `playerTokens${i + 1}`);
-        swapID(`playerMirror${i}`, `playerMirror${i + 1}`);
-        swapID(`Shipping-colleggtible${i}`, `Shipping-colleggtible${i + 1}`);
-        swapID(`Sink${i}`, `Sink${i + 1}`);
-        swapID(`Creator${i}`, `Creator${i + 1}`);
-        swapID(`playerTE${i}`, `playerTE${i + 1}`);
-        swapPlayerState(i, i + 1);
-        const container = document.getElementById('playersContainer');
-        const playerDivs = Array.from(container.children);
-        playerDivs[i].id = `player2-${i}`;
-        playerDivs[i + 1].id = `player-${i + 1}`;
-        playerDivs[i].id = `player-${i}`;
-        playerDivs[i + 1].children[4].value = i + 1 + 1;
-        playerDivs[i].children[4].value = i + 1;
-
-        Run()
-    }
+    if (i < state.players.length - 1) movePlayer(i, i + 1);
 }
 
 function movePlayerQuick(currentIndex) {
-
-    const playersContainer = document.getElementById("playersContainer");
-    const playerDiv = playersContainer.children[currentIndex];
-    const numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-    desiredIndex = parseInt(playerDiv.children[4].value);
+    const box = playerRow(currentIndex).querySelector('[data-action="quick-move"]');
+    const numPlayers = state.players.length;
+    let desiredIndex = parseInt(box.value);
     // Sanitize inputs
     desiredIndex = (desiredIndex < 0) ? 0 : desiredIndex;
     desiredIndex = (desiredIndex > numPlayers) ? (numPlayers) : desiredIndex;
-    playerDiv.children[4].value = desiredIndex;
-    while (currentIndex < (desiredIndex - 1) && currentIndex < (numPlayers)) {
-        movePlayerUp(currentIndex + 1);
-        currentIndex++;
+    const to = Math.min(Math.max(desiredIndex - 1, 0), state.players.length - 1);
+    if (Number.isNaN(desiredIndex) || to === currentIndex) {
+        render(); // nothing to move; put the position box back
+        return;
     }
-    while (currentIndex > (desiredIndex - 1) && currentIndex >= 0) {
-        movePlayerUp(currentIndex);
-        currentIndex--;
-    }
-
-};
-
-function buildSimConfigFromUI() {
-    return {
-        numPlayers: parseInt(document.getElementById('numPlayers').value, 10),
-        crtTime: parseFloat(document.getElementById('crttime').value),
-        crtRun: document.getElementById('crtToggle').checked,
-        tokenToggle: document.getElementById('tokenToggle').checked,
-        timeToTokenGift: parseFloat(document.getElementById('mpft').value) * 60,
-        tokenTimer: Math.max(
-            parseFloat(document.getElementById('tokenTimer').value) * 60,
-            1
-        ),
-        duration: convertUnits(
-            parseFloat(document.getElementById('duration').value),
-            document.getElementById('durUnit').value
-        ),
-        targetEggAmount: convertUnits(
-            parseFloat(document.getElementById('targetEggAmount').value),
-            document.getElementById('eggUnit').value
-        ),
-        btvTarget: parseFloat(document.getElementById('btvTarget').value),
-        new2p0: document.getElementById('cxpToggle').checked,
-        GG: document.getElementById('GGToggle').checked ? 2 : 1,
-        earlySwap: document.getElementById('earlySwapToggle')?.checked ?? false,
-        btvtargetobj: document.getElementById('btvTarget'),
-        btvlabel: document.getElementById('btvTargetLabel'),
-        SIABtext: document.getElementById('SIABSwapContainer'),
-        playersContainer: document.getElementById("playersContainer"),
-        playerDivs: Array.from(document.getElementById("playersContainer").children),
-        consoleElement: document.getElementById('console'),
-        containerOptOrder: document.getElementById('optimizeOrderContainer')
-    };
-
+    movePlayer(currentIndex, to);
 }
 
-function getArtifactFromDOM(playerIndex, slotIndex, itemLists) {
-    const select = document.getElementById(`player${playerIndex}_item${slotIndex}`);
+// Everything the simulation needs besides the players, from the list's settings
+function buildSimConfig(state) {
+    const st = state.settings;
+    return {
+        numPlayers: state.players.length,
+        joinDelay: parseFloat(st.joinDelay),
+        chickenRunsMaxed: st.chickenRunsMaxed,
+        tokenValueMaxed: st.tokenValueMaxed,
+        timeToTokenGift: parseFloat(st.minPerTokenGift) * 60,
+        tokenTimer: Math.max(
+            parseFloat(st.tokenTimer) * 60,
+            1
+        ),
+        duration: convertUnits(parseFloat(st.duration), settingValue('durUnit')),
+        targetEggs: convertUnits(parseFloat(st.targetEggs), settingValue('eggUnit')),
+        btvTarget: parseFloat(st.btvTarget),
+        newRuns: st.newRuns,
+        giftMultiplier: st.generousGifts ? 2 : 1,
+        earlySwap: st.earlySwap
+    };
+}
 
-    if (!select || !select.value) return null;
+// The artifact in slot j of a player, looked up by name in that slot's item list
+// (null when the slot holds nothing valid)
+function getArtifactFromState(player, slotIndex, itemLists) {
+    const value = slotValue(player, slotIndex);
+    if (!value) return null;
 
     return itemLists[slotIndex].find(
-        item => item.name === select.value
+        item => item.name === value
     ) ?? null;
 }
 
@@ -1184,12 +1180,12 @@ function getArtifactFromDOM(playerIndex, slotIndex, itemLists) {
 // so instead of adding a third artifact set we credit the pre-boost set after the fact.
 //
 // This is exact as long as an IHR artifact is worth nothing pre-boost: neither the
-// deflector nor the SIAB has an elrmult/srmult, so they reach CS only through
+// deflector nor the SIAB has an layRateMult/shipRateMult, so they reach CS only through
 // updateBTV. Crediting BTV therefore leaves eggs delivered, contribution ratio and
 // completion time untouched. Two approximations remain:
 //   1. The chalice/monocle given up for that window is not debited.
 //   2. A credited deflector raises only this player's own BTV. It does not feed
-//      `otherDefl` (the coop-wide lay rate bonus) or the deflector-drop figures, since
+//      `otherDeflectorPercent` (the coop-wide lay rate bonus) or the deflector-drop figures, since
 //      those are computed from equipped artifacts before the sim runs.
 //
 // Trigger: at most two artifacts in BOTH sets, and at least one of deflector/SIAB not
@@ -1201,23 +1197,23 @@ const SP_MAX_ARTIFACTS = 2;          // standard permit slot limit
 // Best available deflector/SIAB, read from the tables so they track any future edits.
 // The pre-boost set is assumed to be the player's best of each.
 //
-// Under cxp (new2p0) updateBTV caps both terms — min(deflectorPercent, 12) and
+// Under New Runs (newRuns) updateBTV caps both terms — min(deflectorPercent, 12) and
 // min(siabPercent, 50) — and every deflector from T3C up and every SIAB from T3C up
 // already exceeds its cap, so the exact values below don't matter there. They only
 // matter on the legacy BTV branch, which is uncapped and scales linearly with both.
-const SP_ASSUMED_DEFL_PERCENT = Math.max(...itemsIHRDefl.map(a => a.deflectorPercent));
+const SP_ASSUMED_DEFLECTOR_PERCENT = Math.max(...itemsIHRDeflector.map(a => a.deflectorPercent));
 const SP_ASSUMED_SIAB_PERCENT = Math.max(...itemsIHRSIAB.map(a => a.siabPercent));
 
 // Counts artifacts actually equipped (non-Empty) in the boosted set and the IHR set.
-function getSlotUsage(playerIndex) {
+function getSlotUsage(player) {
     let boosted = 0, ihr = 0;
     for (let j = 1; j <= 4; j++) {
-        const el = document.getElementById(`player${playerIndex}_item${j}`);
-        if (el && el.value && el.value !== EMPTY_ITEM) boosted++;
+        const value = slotValue(player, j);
+        if (value && value !== EMPTY_ITEM) boosted++;
     }
     for (let j = 5; j <= 8; j++) {
-        const el = document.getElementById(`player${playerIndex}_item${j}`);
-        if (el && el.value && el.value !== EMPTY_ITEM) ihr++;
+        const value = slotValue(player, j);
+        if (value && value !== EMPTY_ITEM) ihr++;
     }
     return { boosted, ihr };
 }
@@ -1225,8 +1221,8 @@ function getSlotUsage(playerIndex) {
 // Returns { defl, siab } — the artifact percentages to credit for this player's assumed
 // pre-boost set — or null if they aren't a standard permit player, or already have both
 // equipped in their IHR set.
-function getStandardPermitCredit(playerIndex) {
-    const { boosted, ihr } = getSlotUsage(playerIndex);
+function getStandardPermitCredit(player) {
+    const { boosted, ihr } = getSlotUsage(player);
     // Both sets have to look like a standard permit loadout.
     if (boosted === 0 || ihr === 0) return null;
     if (boosted > SP_MAX_ARTIFACTS || ihr > SP_MAX_ARTIFACTS) return null;
@@ -1235,20 +1231,20 @@ function getStandardPermitCredit(playerIndex) {
     // artifact the player wore pre-boost, is already simulated for the whole run, and
     // would be double counted if credited here — including a weak one, since a standard
     // permit player has no better copy to swap in.
-    const defl = getDeflectorPerc(playerIndex) > 0 ? 0 : SP_ASSUMED_DEFL_PERCENT;
-    const siab = getSIABPerc(playerIndex) > 0 ? 0 : SP_ASSUMED_SIAB_PERCENT;
+    const deflectorPercent = getDeflectorPercent(player) > 0 ? 0 : SP_ASSUMED_DEFLECTOR_PERCENT;
+    const siabPercent = getSIABPercent(player) > 0 ? 0 : SP_ASSUMED_SIAB_PERCENT;
 
     // Already running defl/SIAB through the fill — nothing to credit, nothing to flag.
-    if (defl === 0 && siab === 0) return null;
+    if (deflectorPercent === 0 && siabPercent === 0) return null;
 
-    return { defl, siab };
+    return { deflectorPercent, siabPercent };
 }
 
 // Adds the assumed pre-boost set's BTV for every flagged player. Must run after the
-// simulation has finished accumulating BTV and before getCSMaxMean() turns it into
+// simulation has finished accumulating BTV and before getCoopCS() turns it into
 // teamwork/CS.
 function applyStandardPermitCredit(players, simConfig, coopResult) {
-    const { duration, new2p0 } = simConfig;
+    const { duration, newRuns } = simConfig;
     const endTime = coopResult.completionTime > 0
         ? Math.min(coopResult.completionTime, duration)
         : duration;
@@ -1268,76 +1264,77 @@ function applyStandardPermitCredit(players, simConfig, coopResult) {
         // whichever BTV formula is active. Both branches are separable in deflector and
         // SIAB, so feeding only the missing percentages yields exactly the missing BTV;
         // anything already equipped is passed as 0 and contributes nothing here.
-        const savedSiab = player.stats.siabPercent;
-        const savedDefl = player.stats.deflectorPercent;
+        const savedSIABPercent = player.stats.siabPercent;
+        const savedDeflectorPercent = player.stats.deflectorPercent;
         const savedBtv = player.stats.btv;
 
-        player.stats.deflectorPercent = player.stats.spCreditDefl;
-        player.stats.siabPercent = player.stats.spCreditSiab;
+        player.stats.deflectorPercent = player.stats.spCreditDeflectorPercent;
+        player.stats.siabPercent = player.stats.spCreditSIABPercent;
         player.stats.btv = 0;
-        player.updateBTV(window, new2p0);
+        player.updateBTV(window, newRuns);
         const credit = player.stats.btv;
 
-        player.stats.siabPercent = savedSiab;
-        player.stats.deflectorPercent = savedDefl;
+        player.stats.siabPercent = savedSIABPercent;
+        player.stats.deflectorPercent = savedDeflectorPercent;
         player.stats.btv = savedBtv + credit;
         player.stats.spSwapBTV = credit;
         player.stats.spSwapWindow = window;
-        // getTeamwork() clamps btvRat at 2, so the teamwork cap still applies normally.
+        // getTeamwork() clamps btvRatio at 2, so the teamwork cap still applies normally.
     });
 }
 
-function buildPlayersFromUI(simConfig) {
+// Builds the simulation's players from the list and the contract settings.
+function buildPlayersFromState(state, simConfig) {
     const players = [];
-    let totDeflector = 0;
+    let totalDeflectorPercent = 0;
 
     for (let i = 0; i < simConfig.numPlayers; i++) {
-        const defl = getDeflectorPerc(i);
-        totDeflector += defl;
-        const spCredit = getStandardPermitCredit(i);
+        const p = state.players[i];
+        const deflectorPercent = getDeflectorPercent(p);
+        totalDeflectorPercent += deflectorPercent;
+        const spCredit = getStandardPermitCredit(p);
 
-        // Get Artifacts from DOM
+        // Artifacts from the list
         const layArtifacts = [];
-        const ihrArtifacts = [];
 
         // Lay-rate artifacts (slots 0–3)
         for (let n = 0; n < 4; n++) {
             layArtifacts.push(
-                getArtifactFromDOM(i, n + 1, itemLists)
+                getArtifactFromState(p, n + 1, itemLists)
             );
         }
 
 
         const player = new PlayerClass({
-            name: document.getElementById(`playerName${i}`)?.value ?? `Player ${i}`,
-            tokens: parseInt(document.getElementById(`playerTokens${i}`).value, 10),
+            name: p.name,
+            tokens: parseInt(p.tokens, 10),
             stats: {
-                boostMulti: calcBoostMulti(0),
-                maxChickens: getMaxChickens(i),
-                deflectorPercent: defl,
-                siabPercent: getSIABPerc(i),
-                spCreditDefl: spCredit ? spCredit.defl : 0,
-                spCreditSiab: spCredit ? spCredit.siab : 0,
+                boostMult: calcBoostMult(0),
+                maxChickens: getMaxChickens(p),
+                deflectorPercent: deflectorPercent,
+                siabPercent: getSIABPercent(p),
+                spCreditDeflectorPercent: spCredit ? spCredit.deflectorPercent : 0,
+                spCreditSIABPercent: spCredit ? spCredit.siabPercent : 0,
                 timeToBoost: simConfig.duration,
-                TE: document.getElementById(`playerTE${i}`).value
+                te: p.te
             },
             rates: {
-                ihr: calcIHR(i),
-                ihrLaySet: calcIHRLaySet(i),
-                baseShip:
+                ihr: calcIHR(p),
+                ihrLaySet: calcIHRLaySet(p),
+                baseShipRate:
                     2978359222414.5 * 2400 *
-                    getCollegtibleShip(i) *
-                    getSRModifier(),
-                baseELR:
+                    getColleggtibleShipRateMult(p) *
+                    getShipRateModifier(),
+                baseLayRate:
                     332640 *
-                    getELRModifier() *
-                    getCollegtibleELR(i)
+                    getLayRateModifier() *
+                    getColleggtibleLayRateMult(p)
             },
             flags: {
-                needsMirror: document.getElementById(`playerMirror${i}`).checked,
-                isSink: document.getElementById(`Sink${i}`).checked,
-                isCreator: document.getElementById(`Creator${i}`).checked,
-                collegg: document.getElementById(`Shipping-colleggtible${i}`).checked,
+                needsMirror: p.mirror,
+                isSink: p.sink,
+                isCreator: p.creator,
+                colleggtibles: p.colleggtibles,
                 spSwap: spCredit !== null
             },
             artifacts: layArtifacts
@@ -1346,9 +1343,9 @@ function buildPlayersFromUI(simConfig) {
         players.push(player);
     }
 
-    // Fill otherDefl once
+    // Fill otherDeflectorPercent once
     players.forEach(p => {
-        p.stats.otherDefl = totDeflector - p.stats.deflectorPercent;
+        p.stats.otherDeflectorPercent = totalDeflectorPercent - p.stats.deflectorPercent;
     });
 
     return players;
@@ -1356,129 +1353,88 @@ function buildPlayersFromUI(simConfig) {
 
 
 // Main simulation
-function Run() {
-    // ===== GATOREGG-NOTICE-TEMP: START (added 2026-07-30, remove after ~2026-08-13) =====
+function updateResults() {
+    // ===== NEW-COLLEGGTIBLE NOTICE (disabled) =====
+    // Template for a temporary notice when a new colleggtible joins the Colleggtibles
+    // checkbox. To use it: uncomment this block, the #gatoreggNotice span in index.html
+    // and the .gatoregg-popup rules in styles.css, then update the condition and text.
+    // Last used 2026-07-30 to 2026-08-13 for the Gatoregg (lay rate) colleggtible.
     // One-time migration nudge: the Colleggtibles checkbox already bundles both lay-rate
     // colleggtibles (Silicon + Gatoregg). Warn users who may still be manually simulating
-    // that +5% via the Modifier field. Auto-hides after 5s so it doesn't linger.
-    (function () {
-        const gatoreggNotice = document.getElementById('gatoreggNotice');
-        if (!gatoreggNotice) return;
-        const modIdx = document.getElementById('mod-name').selectedIndex; // 3 = "LayRate"
-        const modVal = parseFloat(document.getElementById('modifiers').value);
-        const shouldShow = (modIdx === 3 && Math.abs(modVal - 1.05) < 0.0001);
-        if (shouldShow) {
-            if (gatoreggNotice.hidden) {
-                gatoreggNotice.hidden = false;
-            }
-            clearTimeout(window.__gatoreggNoticeTimer);
-            window.__gatoreggNoticeTimer = setTimeout(() => {
-                gatoreggNotice.hidden = true;
-            }, 9000);
-        } else {
-            gatoreggNotice.hidden = true;
-            clearTimeout(window.__gatoreggNoticeTimer);
-        }
-    })();
-    // ===== GATOREGG-NOTICE-TEMP: END =====
+    // that +5% via the Modifier field. Auto-hides after 9s so it doesn't linger.
+    // (function () {
+    //     const gatoreggNotice = document.getElementById('gatoreggNotice');
+    //     if (!gatoreggNotice) return;
+    //     const modIdx = document.getElementById('mod-name').selectedIndex; // 3 = "LayRate"
+    //     const modVal = parseFloat(document.getElementById('modifiers').value);
+    //     const shouldShow = (modIdx === 3 && Math.abs(modVal - 1.05) < 0.0001);
+    //     if (shouldShow) {
+    //         if (gatoreggNotice.hidden) {
+    //             gatoreggNotice.hidden = false;
+    //         }
+    //         clearTimeout(window.__gatoreggNoticeTimer);
+    //         window.__gatoreggNoticeTimer = setTimeout(() => {
+    //             gatoreggNotice.hidden = true;
+    //         }, 9000);
+    //     } else {
+    //         gatoreggNotice.hidden = true;
+    //         clearTimeout(window.__gatoreggNoticeTimer);
+    //     }
+    // })();
+    // ===== NEW-COLLEGGTIBLE NOTICE: END =====
 
-    const simConfig = buildSimConfigFromUI();
-    const players = buildPlayersFromUI(simConfig);
+    render(); // the page shows the list before the results are drawn
+    const simConfig = buildSimConfig(state);
+    const players = buildPlayersFromState(state, simConfig);
 
-    const results = RunSimulation(players, simConfig);
-    simConfig.SIABtext.innerHTML = '';
-    simConfig.btvtargetobj.hidden = true;
-    simConfig.btvlabel.hidden = true;
+    const results = runSimulation(players, simConfig);
+    document.getElementById('SIABSwapContainer').innerHTML = '';
+    document.getElementById('btvTarget').hidden = true;
+    document.getElementById('btvTargetLabel').hidden = true;
     displayResults(players, simConfig, results);
 }
 function displayResults(players, simConfig, results) {
-    let {
-        success,
-        coopRateBeforeSwap,
-        coopRate,
-        siabActive,
-        completionTime,
-        maxCS,
-        meanCS,
-        coopDeflector,
-        unusedDeflector,
-        siabSwapTime,
-        totalDeflector
-    } = results;
+    let unusedDeflectorPercentBeforeSwap, unusedDeflectorPercent;
+    let { success, siabActive, siabSwapTime, totalDeflectorPercent } = results;
     // Calculate how much deflector% can be dropped
-    [defDropPerc2, defDropPerc] = getDeflectorDropPerc(players, totalDeflector, siabActive);
+    [unusedDeflectorPercentBeforeSwap, unusedDeflectorPercent] = getUnusedDeflectorPercents(players, totalDeflectorPercent, siabActive);
     if (!success) {
-        fillTableFail();
+        fillTablesFailed();
         return;
     }
-    fillTableUnified(players, results, simConfig, siabSwapTime);
-    //fillTableUnified(players, completionTime, simConfig.targetEggAmount, simConfig.duration, simConfig.new2p0, siabSwapTime);
-    if (results.siabActive) {
-
-        //fillTable2SIAB(players, completionTime, simConfig.targetEggAmount, simConfig.duration, siabSwapTime, simConfig.new2p0);
-        fillTableCoopSIAB(results, defDropPerc, defDropPerc2)
-    } else {
-        //fillTable2(players, completionTime, simConfig.targetEggAmount, simConfig.duration, simConfig.new2p0);
-        fillTableCoop(results, defDropPerc);
-    }
-
-    return;
+    fillPlayersTable(players, results, simConfig, siabSwapTime);
+    fillCoopTable(results, unusedDeflectorPercent, unusedDeflectorPercentBeforeSwap);
 }
 function handleArtifactChange(players) {
 
-    let totDeflector = 0;
+    let totalDeflectorPercent = 0;
     players.forEach(p => {
-        let chick = 11340000000;
+        let habSpace = 11340000000;
         let deflectorPercent = 0;
-        let siabPercent = 0;
         for (let i = 0; i < 4; i++) {
             const a = p.artifacts[i];
-            chick *= a.chickmult;
+            habSpace *= a.habSpaceMult;
             deflectorPercent += a.deflectorPercent;
-            siabPercent += a.siabPercent;
         }
-        /*
-        Object.values(p.artifacts).forEach(a => {
-            chick *= a.chickmult;
-            deflectorPercent += a.deflectorPercent;
-            siabPercent += a.siabPercent;
-        });*/
-        if (p.flags.collegg) {
-            chick *= 1.05;
+        if (p.flags.colleggtibles) {
+            habSpace *= 1.05;
         }
-        p.stats.maxChickens = chick;
+        p.stats.maxChickens = habSpace;
         p.stats.deflectorPercent = deflectorPercent;
-        //p.stats.siabPercent = siabPercent;
 
-        totDeflector += p.stats.deflectorPercent;
+        totalDeflectorPercent += p.stats.deflectorPercent;
     });
 
-    // Fill otherDefl once
+    // Fill otherDeflectorPercent once
     players.forEach(p => {
-        p.stats.otherDefl = totDeflector - p.stats.deflectorPercent;
+        p.stats.otherDeflectorPercent = totalDeflectorPercent - p.stats.deflectorPercent;
     });
 }
 
 
-function RunSimulation(players, simConfig) {
-    let {
-        numPlayers,
-        crtTime,
-        timeToTokenGift,
-        tokenTimer,
-        duration,
-        targetEggAmount,
-        GG,
-        new2p0,
-        btvtargetobj,
-        btvlabel,
-        btvTarget,
-        SIABtext,
-        playersContainer,
-        playerDivs,
-        consoleElement,
-        containerOptOrder
-    } = simConfig;
+function runSimulation(players, simConfig) {
+    let simState, coopResult, rate, siabStatus, rateOld, tRemaining;
+    let { joinDelay, duration, targetEggs, newRuns } = simConfig;
 
     // initialize
     simState = {
@@ -1486,7 +1442,7 @@ function RunSimulation(players, simConfig) {
         eggsDelivered: 0, // Total Eggs delivered by all players
         t_elapsed: 0, // Start sim at t=0
         tokensUsed: 0, // Total coop tokens used
-        numberBoosting: 0, // Total number of players boosting
+        numBoosting: 0, // Total number of players boosting
         allMaxHabs: false, // flag if all players haven't fill habs
         allBoosting: false, // flag if all players have boosted
         siabSwapTime: 0
@@ -1500,9 +1456,7 @@ function RunSimulation(players, simConfig) {
         completionTime: 0,
         maxCS: 0,
         meanCS: 0,
-        coopDeflector: 0,
-        unusedDeflector: 0,
-        totalDeflector: 0
+        totalDeflectorPercent: 0
     };
 
     // Early swap: work out how many chickens each player's lay-rate set needs
@@ -1512,15 +1466,15 @@ function RunSimulation(players, simConfig) {
 
     // Simulate CRT if first player is creator
     if (players[0].flags.isCreator) {
-        if (simState.t_elapsed < crtTime)
-            simState = simUpdateRate(players, simConfig, simState, coopResult, crtTime, true);
-    } else { // else, just update creator's BTV, and propogate t_elapsed to crtTime
+        if (simState.t_elapsed < joinDelay)
+            simState = simUpdateRate(players, simConfig, simState, coopResult, joinDelay, true);
+    } else { // else, just update creator's BTV, and propagate t_elapsed to joinDelay
         players.forEach(player => {
-            if (player.isCreator) {
-                player.updateBTV(crtTime, new2p0);
+            if (player.flags.isCreator) {
+                player.updateBTV(joinDelay, newRuns);
             }
         });
-        simState.t_elapsed = crtTime;
+        simState.t_elapsed = joinDelay;
     }
 
     // Simulate token farming stage until steady state is reached (all Max Habs)
@@ -1533,23 +1487,20 @@ function RunSimulation(players, simConfig) {
     players.forEach(player => {
         rate += player.rates.deliveryRate;
     });
-    rate = rate == 0 ? 1 : rate;
 
     coopResult.coopRate = rate;
 
     // Propagate steady state to completion.
     if (simState.t_elapsed <= duration) {
-        if (simState.eggsDelivered < targetEggAmount) {
-            //[creatorSIABActive, siabActive, deflRateMax, siabRateMax] = checkPlayerSIAB(players, new2p0);
-            siabStatus = checkPlayerSIAB(players, new2p0);
+        if (simState.eggsDelivered < targetEggs) {
+            siabStatus = checkPlayerSIAB(players, newRuns);
             coopResult.siabActive = siabStatus.siabActive;
             // Get Coop rate
             rate = 0;
             players.forEach(player => {
                 rate += player.rates.deliveryRate;
             });
-            rate = rate == 0 ? 1 : rate;
-
+        
             coopResult.coopRate = rate;
 
             rateOld = rate;
@@ -1562,13 +1513,13 @@ function RunSimulation(players, simConfig) {
             coopResult.coopRate = rate;
 
             // Propagate to end of coop
-            tRemaining = (targetEggAmount - simState.eggsDelivered) / (rate / 60 / 60);
+            tRemaining = (targetEggs - simState.eggsDelivered) / (rate / 60 / 60);
             coopResult.completionTime = simState.t_elapsed + tRemaining;
 
             // update each players contrib. & BTV
             players.forEach(player => {
                 player.updateEggsDelivered(tRemaining);
-                player.updateBTV(tRemaining, new2p0);
+                player.updateBTV(tRemaining, newRuns);
             });
 
             if (coopResult.completionTime < duration) {
@@ -1579,7 +1530,7 @@ function RunSimulation(players, simConfig) {
 
     coopResult.siabSwapTime = simState.siabSwapTime;
 
-    if (simState.t_elapsed <= duration && simState.eggsDelivered >= targetEggAmount) {
+    if (simState.t_elapsed <= duration && simState.eggsDelivered >= targetEggs) {
         // Coop completed before everyone boosted
         coopResult.completionTime = simState.t_elapsed;
         coopResult.success = true;
@@ -1587,20 +1538,20 @@ function RunSimulation(players, simConfig) {
     // Standard permit players: add the assumed pre-boost set's BTV before teamwork/CS.
     applyStandardPermitCredit(players, simConfig, coopResult);
 
-    [coopResult.meanCS, coopResult.maxCS, coopResult.minCS] = getCSMaxMean(players, simConfig, coopResult);
+    [coopResult.meanCS, coopResult.maxCS, coopResult.minCS] = getCoopCS(players, simConfig, coopResult);
 
 
     // Skipped during token optimization: thousands of history.replaceState calls
     // get throttled/throw on mobile browsers and slow everything else down.
     if (!simConfig.skipUrlUpdate) {
-        const [data, data2, repeatedPrefix] = gatherDOMData();
+        const [data, data2, repeatedPrefix] = encodeState(state);
         const base64Data = dataToBase64(data, data2);
 
-        let version = curentURLEncodeVer;
+        let version = currentURLEncodeVer;
 
         // If compressed names, replace the middle '-' with '_'
         if (repeatedPrefix) {
-            version = curentURLEncodeVer.replace('-', '_'); // 'v_4'
+            version = currentURLEncodeVer.replace('-', '_'); // 'v_4'
         }
         updateUrlWithBase64(version + base64Data);
     }
@@ -1609,75 +1560,42 @@ function RunSimulation(players, simConfig) {
 }
 
 function handleSIABActive(players, simConfig, simState, rate, siabStatus) {
-    let {
-        numPlayers,
-        crtTime,
-        timeToTokenGift,
-        tokenTimer,
-        duration,
-        targetEggAmount,
-        GG,
-        new2p0,
-        btvtargetobj,
-        btvlabel,
-        btvTarget,
-        SIABtext,
-        playersContainer,
-        playerDivs,
-        consoleElement,
-        containerOptOrder
-    } = simConfig;
-    let {
-        t_elapsed,
-        eggsDelivered,
-        tokensUsed,
-        numberBoosting,
-        allBoosting,
-        allMaxHabs
-    } = simState;
+    let RN, creatorSIABFactor, T0, R1, num, den, T1, tCompleteAtCurrentRate, rateChange;
+    let { joinDelay, targetEggs, newRuns, btvTarget } = simConfig;
+    let { t_elapsed, eggsDelivered } = simState;
 
-    let {
-        creatorSIABActive,
-        siabActive,
-        deflRateMax,
-        siabRateMax } = siabStatus;
+    let { creatorSIABActive, deflectorBTVRateMax, siabBTVRateMax } = siabStatus;
 
     // Ratio of time siab needs to be active for maxing teamwork
     RN = 0;
     saveDataBeforeSwap(players);
     calcRateSIABRemoved(players);
 
-    players.forEach((player, playerIndex) => {
-        // Save rates before swap
-
-        //[player.rates.layRate, player.rates.shipRate, player.stats.chickens, player.stats.maxChickens, player.stats.numTach, player.stats.numQuant] = calcRateSIABRemoved(playerIndex, players[playerIndex].stats.chickens, players);
-        //todo: cleanup calcRateSIABRemoved, move outside loop, just pass in players
-        // calcRateSIABRemoved(playerIndex, players[playerIndex].stats.chickens, players);
+    players.forEach(player => {
         RN += player.rates.deliveryRate / 60 / 60;
     });
 
-    crtFactor = creatorSIABActive ? 1 : 0;
+    creatorSIABFactor = creatorSIABActive ? 1 : 0;
 
     // Voodoo math for estimating swap time that hits the btvtarget. see: https://discord.com/channels/455380663013736479/1212962842580619285/1349257357733003265
-    T0 = t_elapsed - crtTime * crtFactor;
+    T0 = t_elapsed - joinDelay * creatorSIABFactor;
     R1 = rate / 60 / 60;
-    num = RN * (btvTarget * crtTime * crtFactor - T0 * (siabRateMax + deflRateMax - btvTarget)) - (deflRateMax - btvTarget) * (targetEggAmount - eggsDelivered);
-    den = RN * (siabRateMax + deflRateMax - btvTarget) - (deflRateMax - btvTarget) * R1;
+    num = RN * (btvTarget * joinDelay * creatorSIABFactor - T0 * (siabBTVRateMax + deflectorBTVRateMax - btvTarget)) - (deflectorBTVRateMax - btvTarget) * (targetEggs - eggsDelivered);
+    den = RN * (siabBTVRateMax + deflectorBTVRateMax - btvTarget) - (deflectorBTVRateMax - btvTarget) * R1;
     T1 = num / den;
 
     T1 = Math.max(T1, 0);
-    tCompleteAtCurrentRate = (targetEggAmount - eggsDelivered) / (rate / 60 / 60);
+    tCompleteAtCurrentRate = (targetEggs - eggsDelivered) / (rate / 60 / 60);
     rateChange = false;
-    // Check if swapTime (T1) happens before completion time if no swap occured
+    // Check if swapTime (T1) happens before completion time if no swap occurred
     if (T1 < tCompleteAtCurrentRate) {
         rateChange = true;
     }
     T1 = Math.min(T1, tCompleteAtCurrentRate);
     // update each players contrib during T1
     players.forEach(player => {
-        //player.updateEggsDelivered(T1);
         player.updateEggsDeliveredSIAB(T1);
-        player.updateBTV(T1, new2p0);
+        player.updateBTV(T1, newRuns);
     });
     eggsDelivered = players.reduce(
         (sum, player) => sum + player.stats.eggsDelivered,
@@ -1697,94 +1615,51 @@ function handleSIABActive(players, simConfig, simState, rate, siabStatus) {
     t_elapsed += T1;
     simState.t_elapsed = t_elapsed;
     simState.eggsDelivered = eggsDelivered;
-    simState.siabSwapTime = crtTime + T0 + T1;
+    simState.siabSwapTime = joinDelay + T0 + T1;
 
     return rate;
 }
 
-function getCSMaxMean(players, simConfig) {
-    maxCS = 0;
-    meanCS = 0;
-    numNoDefl = 0;
-    let {
-        numPlayers
-    } = simConfig;
-    players.forEach(player => {
-        if (player.stats.deflectorPercent > 0 && !player.flags.isSink) {
-            meanCS += cs;
-        } else {
-            numNoDefl++;
-        }
-        if (cs > maxCS)
-            maxCS = cs;
-    });
-
-    // If at least 1 player has deflector, return meanCS minus those without deflector. If all no deflector, just return mean of all
-    if (numPlayers > numNoDefl) {
-        meanCS /= (numPlayers - numNoDefl);
-    } else {
-        meanCS = meanCS / numPlayers;
-    }
-
-    return [maxCS, meanCS];
-
-}
-
-function checkPlayerSIAB(players, new2p0) {
+function checkPlayerSIAB(players, newRuns) {
+    let btvRateMax, siabActive, creatorSIABActive, deflectorBTVRateMax, siabBTVRateMax, deflectorBTVRate, siabBTVRate;
     btvRateMax = 0;
     siabActive = false;
     creatorSIABActive = false;
-    deflRateMax = 0;
-    siabRateMax = 0;
+    deflectorBTVRateMax = 0;
+    siabBTVRateMax = 0;
     players.forEach((player, index) => {
         if (player.stats.siabPercent > 0) {
-            if (index == 0 && player.isCreator) {
+            if (index === 0 && player.flags.isCreator) {
                 creatorSIABActive = true;
             }
             siabActive = true;
             player.flags.siabActive = true;
-            if (new2p0) {
-                deflRate = 12.5 * Math.min(player.stats.deflectorPercent, 12) / 100;
-                siabRate = 0.75 * Math.min(player.stats.siabPercent, 50) / 100;
+            if (newRuns) {
+                deflectorBTVRate = 12.5 * Math.min(player.stats.deflectorPercent, 12) / 100;
+                siabBTVRate = 0.75 * Math.min(player.stats.siabPercent, 50) / 100;
             } else {
-                deflRate = 7.5 * player.stats.deflectorPercent / 100;
-                siabRate = 0.75 * player.stats.siabPercent / 100;
+                deflectorBTVRate = 7.5 * player.stats.deflectorPercent / 100;
+                siabBTVRate = 0.75 * player.stats.siabPercent / 100;
             }
-            if (btvRateMax <= deflRate + siabRate) {
-                btvRateMax = deflRate + siabRate;
-                deflRateMax = deflRate;
-                siabRateMax = siabRate;
+            if (btvRateMax <= deflectorBTVRate + siabBTVRate) {
+                btvRateMax = deflectorBTVRate + siabBTVRate;
+                deflectorBTVRateMax = deflectorBTVRate;
+                siabBTVRateMax = siabBTVRate;
             }
         }
     });
-    return { creatorSIABActive, siabActive, deflRateMax, siabRateMax };
+    return { creatorSIABActive, siabActive, deflectorBTVRateMax, siabBTVRateMax };
 }
 
-function simUpdateRate(players, simConfig, simState, coopResult, simTime, crtFlag) {
-    let {
-        numPlayers,
-        crtTime,
-        timeToTokenGift,
-        tokenTimer,
-        duration,
-        targetEggAmount,
-        GG,
-        new2p0,
-        btvtargetobj,
-        btvlabel,
-        btvTarget,
-        SIABtext,
-        playersContainer,
-        playerDivs,
-        consoleElement,
-        containerOptOrder
-    } = simConfig;
+function simUpdateRate(players, simConfig, simState, coopResult, simTime, inJoinDelay) {
+    let updateOtherDeflector, totalTokens;
+    let { numPlayers, joinDelay, timeToTokenGift, tokenTimer, duration, targetEggs, giftMultiplier, newRuns } = simConfig;
     let {
         t_elapsed,
         updateRate,
         eggsDelivered,
         tokensUsed,
-        numberBoosting,
+        numBoosting,
         allBoosting,
         allMaxHabs,
     } = simState;
@@ -1798,16 +1673,16 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, crtFla
 
     // allMaxHabs now means "everyone settled": habs full, or (early swap) on the
     // lay-rate set and shipping-capped. With early swap off the two are identical.
-    while (eggsDelivered < targetEggAmount && t_elapsed < simTime && !allMaxHabs) {
-        let totNotMaxHabs = 0;
-        coopResult.totalDeflector = 0;
-        updateOtherDefl = false;
-        players.forEach((player, index) => {
-            if (!player.isSettled() && (!crtFlag || player.flags.isCreator)) {
+    while (eggsDelivered < targetEggs && t_elapsed < simTime && !allMaxHabs) {
+        let numNotMaxHabs = 0;
+        coopResult.totalDeflectorPercent = 0;
+        updateOtherDeflector = false;
+        players.forEach(player => {
+            if (!player.isSettled() && (!inJoinDelay || player.flags.isCreator)) {
                 const prevChickens = player.stats.chickens;
                 player.updateChickens();
                 if (earlySwap) player.capAtSwapTarget(prevChickens);
-                totNotMaxHabs++;
+                numNotMaxHabs++;
 
                 if (player.flags.swapped) {
                     // Already on the lay-rate set but not yet shipping-capped
@@ -1821,21 +1696,21 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, crtFla
                         // Habs full, or enough chickens to cap shipping: swap artis
                         player.swapToLaySet(t_elapsed, duration);
                         // Trigger a deflector change to update all rates
-                        updateOtherDefl = true;
+                        updateOtherDeflector = true;
                     }
                 }
             }
-            coopResult.totalDeflector += player.stats.deflectorPercent;
+            coopResult.totalDeflectorPercent += player.stats.deflectorPercent;
             player.updateEggsDelivered(updateRate);
-            player.updateBTV(updateRate, new2p0);
+            player.updateBTV(updateRate, newRuns);
         });
 
-        if (updateOtherDefl) {
+        if (updateOtherDeflector) {
             players.forEach(player => {
-                player.stats.otherDefl = coopResult.totalDeflector - player.stats.deflectorPercent;
+                player.stats.otherDeflectorPercent = coopResult.totalDeflectorPercent - player.stats.deflectorPercent;
             });
             players.forEach((player, index) => {
-                if (!crtFlag || player.flags.isCreator) {
+                if (!inJoinDelay || player.flags.isCreator) {
                     calcRate(index, player.stats.chickens, players);
                     // Todo: continue from here: add .rates, .stats, and .flags to player
                     player.rates.deliveryRate = Math.min(player.rates.layRate, player.rates.shipRate);
@@ -1848,43 +1723,34 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, crtFla
         }
 
         // Check if all players have max Habs
-        allMaxHabs = (totNotMaxHabs === 0);
+        allMaxHabs = (numNotMaxHabs === 0);
 
         // Assume average drop rate of tokens
-        totTokens = Math.floor(t_elapsed * numPlayers / timeToTokenGift) * GG;
-        totTokens += Math.floor(t_elapsed / tokenTimer) + Math.floor((t_elapsed - crtTime) / tokenTimer) * (numPlayers - 1); // Add Timer tokens
+        totalTokens = Math.floor(t_elapsed * numPlayers / timeToTokenGift) * giftMultiplier;
+        totalTokens += Math.floor(t_elapsed / tokenTimer) + Math.floor((t_elapsed - joinDelay) / tokenTimer) * (numPlayers - 1); // Add Timer tokens
 
         // Check if next user can boost
-        /*if (!allBoosting) {
-            if (players[numberBoosting].tokens <= (totTokens - tokensUsed) && (!crtFlag || players[numberBoosting].flags.isCreator)) {
-                players = playerBoosting(players, numberBoosting);
-                tokensUsed += players[numberBoosting].tokens;
-                players[numberBoosting].stats.timeToBoost = t_elapsed;
-                numberBoosting++;
-            }
-            allBoosting = numberBoosting == players.length ? true : false;
-        }*/
         if (!allBoosting) {
-            const nextPlayer = players[numberBoosting];
-            if (!crtFlag || nextPlayer.flags.isCreator) {
+            const nextPlayer = players[numBoosting];
+            if (!inJoinDelay || nextPlayer.flags.isCreator) {
                 if (nextPlayer.isSettled()) {
                     // Already at max habs (or shipping-capped) — skip without spending tokens
                     nextPlayer.stats.timeToBoost = duration; // optional: record when this was noted
-                    numberBoosting++;
-                } else if (nextPlayer.tokens <= (totTokens - tokensUsed)) {
-                    players = playerBoosting(players, numberBoosting);
-                    tokensUsed += players[numberBoosting].tokens;
-                    players[numberBoosting].stats.timeToBoost = t_elapsed;
-                    numberBoosting++;
+                    numBoosting++;
+                } else if (nextPlayer.tokens <= (totalTokens - tokensUsed)) {
+                    players = playerBoosting(players, numBoosting);
+                    tokensUsed += players[numBoosting].tokens;
+                    players[numBoosting].stats.timeToBoost = t_elapsed;
+                    numBoosting++;
                 }
             }
-            allBoosting = numberBoosting == players.length;
+            allBoosting = numBoosting === players.length;
         }
 
         // Update eggsDelivered
         eggsDelivered = 0;
         players.forEach(player => {
-            if (!crtFlag || player.flags.isCreator) {
+            if (!inJoinDelay || player.flags.isCreator) {
                 eggsDelivered += player.stats.eggsDelivered;
             }
         });
@@ -1898,7 +1764,7 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, crtFla
         updateRate,
         eggsDelivered,
         tokensUsed,
-        numberBoosting,
+        numBoosting,
         allBoosting,
         allMaxHabs
     }
@@ -1927,40 +1793,34 @@ function saveDataBeforeSwap(players) {
 
 }
 
-function getSRModifier() {
+function getShipRateModifier() {
+    let mult;
     mult = 1;
     // Get Modifier
-    const selectMod = document.getElementById(`mod-name`);
-    const name = selectMod.value;
-    if (name === 'ShipRate') {
-        const modMult = document.getElementById(`modifiers`);
-        mult *= modMult.value;
+    if (settingValue('modifierType') === 'ShipRate') {
+        mult *= state.settings.modifierMult;
     }
     return mult;
 }
-function getELRModifier() {
+function getLayRateModifier() {
+    let mult;
     mult = 1;
     // Get Modifier
-    const selectMod = document.getElementById(`mod-name`);
-    const name = selectMod.value;
-    if (name === 'LayRate') {
-        const modMult = document.getElementById(`modifiers`);
-        mult *= modMult.value;
+    if (settingValue('modifierType') === 'LayRate') {
+        mult *= state.settings.modifierMult;
     }
     return mult;
 }
 
-function getCollegtibleShip(playerIndex) {
-    return document.getElementById(`Shipping-colleggtible${playerIndex}`).checked ? 1.1025 : 1;
-    //return mult;
+function getColleggtibleShipRateMult(player) {
+    return player.colleggtibles ? 1.1025 : 1;
 }
 
-function getCollegtibleELR(playerIndex) {
-    return document.getElementById(`Shipping-colleggtible${playerIndex}`).checked ? 1.1025 : 1;
-    //return mult;
+function getColleggtibleLayRateMult(player) {
+    return player.colleggtibles ? 1.1025 : 1;
 }
 
-function fillTableFail() {
+function fillTablesFailed() {
     const table = document.getElementById('playersTable');
     const rows = table.getElementsByTagName('tr');
     for (let i = 1; i < rows.length; i++) {
@@ -1983,221 +1843,176 @@ function fillTableFail() {
     const rowsCoop = tableCoop.getElementsByTagName('tr');
     const cellsCoop = rowsCoop[1].getElementsByTagName('td');
     for (let i = 0; i < cellsCoop.length; i++)
-        cellsCoop[i].textConent = '';
+        cellsCoop[i].textContent = '';
 }
 
-
-// Column indexes for readability
-const COL = {
-    NAME: 0,
-    TE: 1,
-    ELR: 2,
-    SR: 3,
-    CHICKENS: 4,
-    CONTR: 5,
-    TIME: 6,
-    BTV: 7,
-    TEAMWORK: 8,
-    CS: 9 // final points
-};
 
 // Helper: format rate cell (green if rate >= otherRate)
 function formatRateCell(rate, otherRate, count, icon) {
     const colorStart = rate <= otherRate ? '<span style="color:#00CC66">' : '';
     const colorEnd = rate <= otherRate ? '</span>' : '';
     const rateText = (Math.round(rate / 1e9) / 1e6).toString();
-    return `${colorStart}${rateText}${colorEnd}<br>${count} ${icon}`;
+    // No stone line for a player not on the lay-rate set (count is null)
+    const stones = count == null ? '' : `<br>${count} ${icon}`;
+    return `${colorStart}${rateText}${colorEnd}${stones}`;
 }
 
-// Helper: format rate cell for SIAB (stacked before/after values)
-function formatRateCellSIAB(before, after, icon) {
+// Text from a share link (player names) goes into innerHTML only through this, so a
+// name can never add markup or script to the page
+function escapeHTML(text) {
+    return String(text).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+}
+
+// Icons used in the results table
+const ICON_BASE = 'https://staabass.netlify.app/images/';
+function icon(file, alt, width = 15) {
+    return `<img src="${ICON_BASE}${file}" width="${width}" height="15" alt="${alt}" align="center">`;
+}
+const ICONS = {
+    token: icon('b_icon_token.png', 'Tokens'),
+    cr: icon('CR.png', 'CR', 30),
+    tachyon: icon('afx_tachyon_stone_4.png', 'Tachyon'),
+    quantum: icon('afx_quantum_stone_4.png', 'Quantum')
+};
+
+// A rate cell for one rate set, or two stacked (before / after the SIAB swap).
+// rateKey / otherKey pick the rate and the one it's compared with; countKey the stones.
+function formatRateCells(sets, rateKey, otherKey, countKey, icon) {
+    const lines = sets.map(set =>
+        formatRateCell(set.rates[rateKey], set.rates[otherKey], set.stats[countKey], icon));
+    if (lines.length === 1) return lines[0];
     return `
-        ${formatRateCell(before.rate, before.otherRate, before.count, icon)}
+        ${lines[0]}
         <br>
-        ${formatRateCell(after.rate, after.otherRate, after.count, icon)}
+        ${lines[1]}
     `;
 }
 
+// Which assumed pre-boost artifacts a standard-permit player is credited for
+function spCreditedText(player) {
+    return [
+        player.stats.spCreditDeflectorPercent > 0 ? 'deflector' : null,
+        player.stats.spCreditSIABPercent > 0 ? 'SIAB' : null
+    ].filter(Boolean).join(' + ');
+}
+
 // Unified table renderer
-//function fillTableUnified(players, completionTime, targetEggAmount, duration, new2p0, siabSwapTime = null) {
-function fillTableUnified(players, results, simConfig, siabSwapTime = null) {
-    let {
-        targetEggAmount,
-        duration,
-        new2p0
-    } = simConfig;
-    let {
-        completionTime
-    } = results;
-    const numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-    const table = document.getElementById('playersTable');
-    if (numPlayers === 0) return;
+// Results table: fills each player's row from the simulation's players
+function fillPlayersTable(players, results, simConfig, siabSwapTime = null) {
+    const { completionTime } = results;
+    if (players.length === 0) return;
 
-    const rows = table.getElementsByTagName('tr');
-    let maxCS = 0, meanCS = 0, minCS = 1e15, numNoDefl = 0, defMeanCS = 0;
-    const durDays = duration / 60 / 60 / 24;
-
-    const BT_txt = '<img src="https://staabass.netlify.app/images/b_icon_token.png" width="15" height="15" alt="Tach" align="center">';
-    const CR_txt = '<img src="https://staabass.netlify.app/images/CR.png" width="30" height="15" alt="Tach" align="center">';
-    const tachImage = '<img src="https://staabass.netlify.app/images/afx_tachyon_stone_4.png" width="15" height="15" alt="Tach" align="center">';
-    const quantImage = '<img src="https://staabass.netlify.app/images/afx_quantum_stone_4.png" width="15" height="15" alt="Tach" align="center">';
-
+    const rows = document.getElementById('playersTable').getElementsByTagName('tr');
     syncReferenceCS(players);
 
     const siabActive = siabSwapTime !== null;
-
-    // Optional SIAB info display
-    if (siabActive) {
-        const SIABtext = document.getElementById('SIABSwapContainer');
-        const strSIAB = document.createElement('div');
-        const btvTargetObj = document.getElementById('btvTarget');
-        const btvLabel = document.getElementById('btvTargetLabel');
-
-        if (siabSwapTime < completionTime - 1) {
-            strSIAB.innerHTML = `<br><b><u>SIAB swapped after:</b></u> ${secondsToString(siabSwapTime)}`;
-        } else {
-            strSIAB.innerHTML = `<br><b><u>SIAB active entire contract.</b></u>`;
-        }
-        SIABtext.appendChild(strSIAB);
-        btvTargetObj.hidden = false;
-        btvLabel.hidden = false;
-    }
+    if (siabActive) showSIABSwapInfo(siabSwapTime, completionTime);
 
     for (let i = 1; i < rows.length; i++) { // skip header
-        const player = players[i - 1];
-        const cells = rows[i].getElementsByTagName('td');
-        let cnt = 0;
-
-        // Player Name + Sink info
-        let T = player.flags?.isSink ? 2 : (document.getElementById('tokenToggle').checked ? 10 : 0);
-        T = (numPlayers === 1) ? 0 : T;
-        // Standard permit swap: highlight the row so the BTV bump is never unexplained.
-        const isSP = !!player.flags?.spSwap;
-        rows[i].style.backgroundColor = isSP ? 'rgba(245, 158, 11, 0.10)' : '';
-
-        cells[cnt].innerHTML = player.name;
-        if (isSP) {
-            const spCredited = [
-                player.stats.spCreditDefl > 0 ? 'deflector' : null,
-                player.stats.spCreditSiab > 0 ? 'SIAB' : null
-            ].filter(Boolean).join(' + ');
-            const spTip = `Standard permit: assumed deflector/SIAB until boost `
-                + `(${secondsToString(player.stats.spSwapWindow)}), then swapped to the IHR pair shown. `
-                + `Credited pre-boost teamwork for: ${spCredited}.`;
-            cells[cnt].innerHTML += ` <span title="${spTip}" style="font-size:10px; padding:0 4px;`
-                + ` border:1px solid var(--amber, #f59e0b); border-radius:3px;`
-                + ` color:var(--amber, #f59e0b); white-space:nowrap; cursor:help;">SP ⇄</span>`;
-        }
-        if (player.flags?.isSink && !new2p0) {
-            cells[cnt].innerHTML += `<br> &#x1FAC2;<br>${calcSinkCR(numPlayers, durDays)}${CR_txt}, ${T}${BT_txt}`;
-        }
-        cnt++;
-
-        // TE
-        cells[cnt++].innerHTML = player.stats.TE;
-
-        // Determine if SIAB stack needed
-        const useSIAB = siabActive && player.flags?.siabActive && siabSwapTime < completionTime - 1;
-        let base, before;
-        if (useSIAB) {
-            before = player.beforeSwap;
-            base = player;
-            // ELR
-            cells[cnt++].innerHTML = formatRateCellSIAB(
-                { rate: before.rates.layRate, otherRate: before.rates.shipRate, count: before.stats.numTach },
-                { rate: base.rates.layRate, otherRate: base.rates.shipRate, count: base.stats.numTach },
-                tachImage
-            );
-            // SR
-            cells[cnt++].innerHTML = formatRateCellSIAB(
-                { rate: before.rates.shipRate, otherRate: before.rates.layRate, count: before.stats.numQuant },
-                { rate: base.rates.shipRate, otherRate: base.rates.layRate, count: base.stats.numQuant },
-                quantImage
-            );
-            // Chickens stacked
-            cells[cnt++].innerHTML = `${commafy(before.stats.chickens)}<br>${commafy(base.stats.chickens)}`
-                + earlySwapHabNote(base);
-        } else {
-            base = siabActive ? player.beforeSwap : player;
-            // ELR
-            cells[cnt++].innerHTML = formatRateCell(base.rates.layRate, base.rates.shipRate, base.stats.numTach, tachImage);
-            // SR
-            cells[cnt++].innerHTML = formatRateCell(base.rates.shipRate, base.rates.layRate, base.stats.numQuant, quantImage);
-            // Chickens
-            cells[cnt++].innerHTML = commafy(base.stats.chickens) + earlySwapHabNote(player);
-        }
-
-        // Contribution ratio
-        cells[cnt++].textContent = (Math.round(player.stats.contributionRatio * 1e3) / 1e3).toString();
-        // Time to boost
-        //cells[cnt++].textContent = player.stats.timeToBoost == duration ? "N/A" : secondsToString(player.stats.timeToBoost);
-        cells[cnt++].innerHTML = (player.stats.timeToBoost == duration ? "N/A" : secondsToString(player.stats.timeToBoost))
-            + "<br>" + secondsToString(player.stats.boostingTime);
-        // BTV
-        cells[cnt].textContent = (Math.round(player.stats.btvRat * 1e3) / 1e3).toString();
-        if (isSP && player.stats.spSwapBTV > 0 && completionTime > 0) {
-            const spBtvRat = player.stats.spSwapBTV / completionTime;
-            const spParts = [
-                player.stats.spCreditDefl > 0 ? 'deflector' : null,
-                player.stats.spCreditSiab > 0 ? 'SIAB' : null
-            ].filter(Boolean).join(' + ');
-            cells[cnt].title = `Includes +${(Math.round(spBtvRat * 1e3) / 1e3)} from the assumed `
-                + `pre-boost ${spParts} (${secondsToString(player.stats.spSwapWindow)}).`;
-        } else {
-            cells[cnt].removeAttribute('title');
-        }
-        cnt++;
-        // Teamwork
-        cells[cnt++].textContent = (Math.round(player.stats.tw * 1e6) / 1e6).toString();
-
-        // CS / Final points
-        const cs = player.stats.cs;
-        const finalPointsCell = cells[cnt];
-        const finalValue = cs;
-
-        // Reference column check
-        const referenceCell = rows[i].querySelector(".reference-col");
-        const referenceValue = getReferenceValue(referenceCell);
-        if (referenceValue !== null) {
-            const diff = finalValue - referenceValue;
-
-            if (diff > 0) {
-                finalPointsCell.innerHTML = `${finalValue}<br>(+${diff})`;
-            } else if (diff < 0) {
-                finalPointsCell.innerHTML = `${finalValue}<br>(${diff})`;
-            } else {
-                finalPointsCell.textContent = finalValue;
-            }
-
-            finalPointsCell.classList.remove("increase", "decrease");
-            if (finalValue > referenceValue) finalPointsCell.classList.add("increase");
-            else if (finalValue < referenceValue) finalPointsCell.classList.add("decrease");
-        } else {
-            finalPointsCell.textContent = finalValue;
-        }
-        cnt++;
-
-        // Mean / max / min CS calculations
-        defMeanCS += cs;
-        if (player.stats.deflectorPercent > 0 && !player.flags?.isSink) {
-            meanCS += cs;
-        } else {
-            numNoDefl++;
-        }
-        if (cs > maxCS) maxCS = cs;
-        if (cs < minCS) minCS = cs;
-    }
-
-    // Final mean CS calculation
-    if (numPlayers > numNoDefl) {
-        meanCS /= (numPlayers - numNoDefl);
-    } else {
-        meanCS = defMeanCS / numPlayers;
+        fillPlayerRow(rows[i], players[i - 1], { simConfig, completionTime, siabActive, siabSwapTime });
     }
 
     updateSPSwapNote(players);
+}
 
-    return [meanCS, maxCS, minCS];
+// "SIAB swapped after …" under the results, and the BTV target box
+function showSIABSwapInfo(siabSwapTime, completionTime) {
+    const siabNotice = document.createElement('div');
+    if (siabSwapTime < completionTime - 1) {
+        siabNotice.innerHTML = `<br><b><u>SIAB swapped after:</b></u> ${secondsToString(siabSwapTime)}`;
+    } else {
+        siabNotice.innerHTML = `<br><b><u>SIAB active entire contract.</b></u>`;
+    }
+    document.getElementById('SIABSwapContainer').appendChild(siabNotice);
+    document.getElementById('btvTarget').hidden = false;
+    document.getElementById('btvTargetLabel').hidden = false;
+}
+
+// One player's row, cell by cell (columns as in tableColumns)
+function fillPlayerRow(row, player, { simConfig, completionTime, siabActive, siabSwapTime }) {
+    const cells = row.getElementsByTagName('td');
+    const isSP = !!player.flags?.spSwap;
+    // Standard permit swap: highlight the row so the BTV bump is never unexplained.
+    row.style.backgroundColor = isSP ? 'rgba(245, 158, 11, 0.10)' : '';
+    let cnt = 0;
+
+    // Player name, with SP ⇄ badge and sink info
+    cells[cnt++].innerHTML = nameCellHTML(player, isSP, simConfig.newRuns);
+    // TE
+    cells[cnt++].innerHTML = player.stats.te;
+
+    // Rate sets to show: before and after the SIAB swap for a player whose SIAB was
+    // swapped out before completion; otherwise one (before the swap, in a SIAB coop)
+    const sets = siabActive && player.flags?.siabActive && siabSwapTime < completionTime - 1
+        ? [player.beforeSwap, player]
+        : [siabActive ? player.beforeSwap : player];
+    // ELR, SR (with stone counts), then population
+    cells[cnt++].innerHTML = formatRateCells(sets, 'layRate', 'shipRate', 'numTach', ICONS.tachyon);
+    cells[cnt++].innerHTML = formatRateCells(sets, 'shipRate', 'layRate', 'numQuant', ICONS.quantum);
+    cells[cnt++].innerHTML = sets.map(set => commafy(set.stats.chickens)).join('<br>') + earlySwapHabNote(player);
+
+    // Contribution ratio
+    cells[cnt++].textContent = (Math.round(player.stats.contributionRatio * 1e3) / 1e3).toString();
+    // Time to boost / time boosting
+    cells[cnt++].innerHTML = (player.stats.timeToBoost === simConfig.duration ? "N/A" : secondsToString(player.stats.timeToBoost))
+        + "<br>" + secondsToString(player.stats.boostingTime);
+    // BTV
+    writeBTVCell(cells[cnt++], player, isSP, completionTime);
+    // Teamwork
+    cells[cnt++].textContent = (Math.round(player.stats.teamwork * 1e6) / 1e6).toString();
+    // CS, against the reference column if one is saved
+    writeCSCell(cells[cnt++], player.stats.cs, getReferenceValue(row.querySelector(".reference-col")));
+}
+
+function nameCellHTML(player, isSP, newRuns) {
+    let html = escapeHTML(player.name);
+    if (isSP) {
+        const spTip = `Standard permit: assumed deflector/SIAB until boost `
+            + `(${secondsToString(player.stats.spSwapWindow)}), then swapped to the IHR pair shown. `
+            + `Credited pre-boost teamwork for: ${spCreditedText(player)}.`;
+        html += ` <span title="${spTip}" style="font-size:10px; padding:0 4px;`
+            + ` border:1px solid var(--amber, #f59e0b); border-radius:3px;`
+            + ` color:var(--amber, #f59e0b); white-space:nowrap; cursor:help;">SP ⇄</span>`;
+    }
+    if (player.flags?.isSink && !newRuns) {
+        html += `<br> &#x1FAC2;<br>${player.stats.sinkChickenRuns}${ICONS.cr}, ${player.stats.tokenValue}${ICONS.token}`;
+    }
+    return html;
+}
+
+// BTV ratio; for a standard permit player, a tooltip with the assumed pre-boost share
+function writeBTVCell(cell, player, isSP, completionTime) {
+    cell.textContent = (Math.round(player.stats.btvRatio * 1e3) / 1e3).toString();
+    if (isSP && player.stats.spSwapBTV > 0 && completionTime > 0) {
+        const spBtvRat = player.stats.spSwapBTV / completionTime;
+        cell.title = `Includes +${(Math.round(spBtvRat * 1e3) / 1e3)} from the assumed `
+            + `pre-boost ${spCreditedText(player)} (${secondsToString(player.stats.spSwapWindow)}).`;
+    } else {
+        cell.removeAttribute('title');
+    }
+}
+
+// CS, with the change from the reference CS (green up / red down) when there is one
+function writeCSCell(cell, cs, referenceValue) {
+    if (referenceValue !== null) {
+        const diff = cs - referenceValue;
+
+        if (diff > 0) {
+            cell.innerHTML = `${cs}<br>(+${diff})`;
+        } else if (diff < 0) {
+            cell.innerHTML = `${cs}<br>(${diff})`;
+        } else {
+            cell.textContent = cs;
+        }
+
+        cell.classList.remove("increase", "decrease");
+        if (cs > referenceValue) cell.classList.add("increase");
+        else if (cs < referenceValue) cell.classList.add("decrease");
+    } else {
+        cell.textContent = cs;
+    }
 }
 
 // Population cell note for players who swapped to the lay-rate set before habs were full.
@@ -2233,14 +2048,14 @@ function updateSPSwapNote(players) {
         table.parentNode.insertBefore(note, table.nextSibling);
     }
 
-    const withDefl = players.filter(p => p.flags?.spSwap && p.stats.spCreditDefl > 0).length;
-    const withSiab = players.filter(p => p.flags?.spSwap && p.stats.spCreditSiab > 0).length;
+    const numWithDeflectorCredit = players.filter(p => p.flags?.spSwap && p.stats.spCreditDeflectorPercent > 0).length;
+    const numWithSIABCredit = players.filter(p => p.flags?.spSwap && p.stats.spCreditSIABPercent > 0).length;
     const credited = [
-        withDefl ? 'deflector' : null,
-        withSiab ? 'SIAB' : null
+        numWithDeflectorCredit ? 'deflector' : null,
+        numWithSIABCredit ? 'SIAB' : null
     ].filter(Boolean).join(' and ');
 
-    note.innerHTML = `<b>SP ⇄ — standard permit swap assumed</b> for: ${spNames.join(', ')}.`
+    note.innerHTML = `<b>SP ⇄ — standard permit swap assumed</b> for: ${spNames.map(escapeHTML).join(', ')}.`
         + ` These players have two artifacts or fewer in both sets, so they are assumed to run`
         + ` <b>deflector/SIAB from coop start until they boost</b>, then swap to the IHR pair shown.`
         + ` Pre-boost teamwork is credited for whichever of those two is <i>not</i> already in their`
@@ -2253,297 +2068,8 @@ function updateSPSwapNote(players) {
         + ` to model them running past boost instead, and this credit turns off.`;
 }
 
-function fillTable2SIAB(players, completionTime, targetEggAmount, duration, tswap, new2p0) {
-    const numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-    const table = document.getElementById('playersTable');
-    const SIABtext = document.getElementById('SIABSwapContainer');
-    const strSIAB = document.createElement('div');
-    const btvtargetobj = document.getElementById('btvTarget');
-    const btvlabel = document.getElementById('btvTargetLabel');
-    if (tswap < completionTime - 1) {
-        strSIAB.innerHTML = "<br>" + '<b><u>SIAB swapped after:</b></u> ' + secondsToString(tswap).toString();
-    } else {
-        strSIAB.innerHTML = "<br>" + '<b><u>SIAB active entire contract.</b></u>';
-    }
-    SIABtext.appendChild(strSIAB);
-    btvtargetobj.hidden = false;
-    btvlabel.hidden = false;
-
-    if (numPlayers === 0) return; // No players, no action
-
-    syncReferenceCS(players);
-
-    const rows = table.getElementsByTagName('tr');
-    maxCS = 0;
-    meanCS = 0;
-    minCS = 1e15;
-    numNoDefl = 0;
-    defMeanCS = 0;
-    durDays = duration / 60 / 60 / 24;
-    const BT_txt = '<img src="https://staabass.netlify.app/images/b_icon_token.png" width="15" height="15" alt="Tach" align="center">';
-    const CR_txt = '<img src="https://staabass.netlify.app/images/CR.png" width="30" height="15" alt="Tach" align="center">';
-    const tachImage = '<img src="https://staabass.netlify.app/images/afx_tachyon_stone_4.png" width="15" height="15" alt="Tach" align="center">';
-    const quantImage = '<img src="https://staabass.netlify.app/images/afx_quantum_stone_4.png" width="15" height="15" alt="Tach" align="center">';
-
-    for (let i = 1; i < rows.length; i++) { // Skip header row
-        const cells = rows[i].getElementsByTagName('td');
-        let cnt = 0;
-        cells[cnt].textContent = players[i - 1].name; // Update player name in table
-        T = players[i - 1].flags.isSink ? 2 : (document.getElementById('tokenToggle').checked ? 10 : 0);
-        T = (numPlayers === 1) ? 0 : T;
-
-        if (players[i - 1].flags.isSink && !new2p0)
-            cells[cnt].innerHTML += "<br> &#x1FAC2;" + "<br>" + calcSinkCR(numPlayers, durDays) + CR_txt + ", " + T + BT_txt;
-        cnt++;
-        cells[cnt].innerHTML = players[i - 1].stats.TE; cnt++;
-        if (players[i - 1].flags.siabActive && tswap < completionTime - 1) {
-            colels1 = "<span style=\"color: #00CC66\">";
-            colele1 = "</span>";
-            colsrs1 = "";
-            colsre1 = "";
-            colels2 = "<span style=\"color: #00CC66\">";
-            colele2 = "</span>";
-            colsrs2 = "";
-            colsre2 = "";
-            if (players[i - 1].beforeSwap.rates.shipRate < players[i - 1].beforeSwap.rates.layRate) {
-                colsrs1 = "<span style=\"color: #00CC66\">";
-                colsre1 = "</span>";
-                colels1 = "";
-                colele1 = "";
-            }
-            if (players[i - 1].rates.shipRate < players[i - 1].rates.layRate) {
-                colsrs2 = "<span style=\"color: #00CC66\">";
-                colsre2 = "</span>";
-                colels2 = "";
-                colele2 = "";
-            }
-            // Show players ELR
-            cells[cnt].innerHTML = colels1 + (Math.round((players[i - 1].beforeSwap.rates.layRate / 1e9)) / 1e6).toString() + colele1 + "<br>" + players[i - 1].beforeSwap.stats.numTach + " " + tachImage +
-                "<br>" + colels2 + (Math.round((players[i - 1].rates.layRate / 1e9)) / 1e6).toString() + colele2 + "<br>" + players[i - 1].stats.numTach + " " + tachImage; cnt++;
-            // Show players SR
-            cells[cnt].innerHTML = colsrs1 + (Math.round((players[i - 1].beforeSwap.rates.shipRate / 1e9)) / 1e6).toString() + colsre1 + "<br>" + players[i - 1].beforeSwap.stats.numQuant + " " + quantImage +
-                "<br>" + colsrs2 + (Math.round((players[i - 1].rates.shipRate / 1e9)) / 1e6).toString() + colsre2 + "<br>" + players[i - 1].stats.numQuant + " " + quantImage; cnt++;
-            // Show players chickens
-            cells[cnt].innerHTML = commafy(players[i - 1].beforeSwap.stats.chickens) + "<br>" + commafy(players[i - 1].stats.chickens); cnt++;
-        } else {
-            colels = "<span style=\"color: #00CC66\">";
-            colele = "</span>";
-            colsrs = "";
-            colsre = "";
-            if (players[i - 1].beforeSwap.rates.shipRate < players[i - 1].beforeSwap.rates.layRate) {
-                colsrs = "<span style=\"color: #00CC66\">";
-                colsre = "</span>";
-                colels = "";
-                colele = "";
-            }
-            // Show players ELR
-            cells[cnt].innerHTML = colels + (Math.round((players[i - 1].beforeSwap.rates.layRate / 1e9)) / 1e6).toString() + colele + "<br>" + players[i - 1].beforeSwap.stats.numTach + " " + tachImage; cnt++;
-            // Show players SR
-            cells[cnt].innerHTML = colsrs + (Math.round((players[i - 1].beforeSwap.rates.shipRate / 1e9)) / 1e6).toString() + colsre + "<br>" + players[i - 1].beforeSwap.stats.numQuant + " " + quantImage; cnt++;
-            // Show players chickens
-            cells[cnt].textContent = commafy(players[i - 1].beforeSwap.stats.chickens); cnt++;
-            /*
-            if (players[i - 1].siabActive)
-                cells[3].textContent = commafy(players[i - 1].chick2);
-            else
-                cells[3].textContent = commafy(players[i - 1].chickens);
-                */
-        }
-        // Show players contribution ratio
-        cells[cnt].textContent = (Math.round(players[i - 1].stats.contributionRatio * 1e3) / 1e3).toString(); cnt++;
-        // show players time to boost
-        //cells[cnt].textContent = players[i - 1].stats.timeToBoost == duration ? "N/A" : secondsToString(players[i - 1].stats.timeToBoost); cnt++;
-        cells[cnt].innerHTML = (players[i - 1].stats.timeToBoost == duration ? "N/A" : secondsToString(players[i - 1].stats.timeToBoost))
-            + "<br>" + secondsToString(players[i - 1].stats.boostingTime); cnt++;
-        // show players BTV
-        cells[cnt].textContent = (Math.round(players[i - 1].stats.btvRat * 1e3) / 1e3).toString(); cnt++;
-        // show players teamwork
-        cells[cnt].textContent = (Math.round(players[i - 1].stats.tw * 1e6) / 1e6).toString(); cnt++;
-        // Show players CS
-        const cs = players[i - 1].stats.cs;
-        //cells[cnt].textContent = cs.toString(); cnt++;
-        const finalPointsCell = cells[cnt];
-        const finalValue = players[i - 1].stats.cs;
-
-        // check if reference column exists
-        const referenceCell = rows[i].querySelector(".reference-col");
-        const referenceValue = getReferenceValue(referenceCell);
-
-        if (referenceValue !== null) {
-            const diff = finalValue - referenceValue;
-
-            // set text with difference
-            if (diff > 0) {
-                finalPointsCell.innerHTML = `${finalValue}` + "<br>" + `(+${diff})`;
-            } else if (diff < 0) {
-                finalPointsCell.innerHTML = `${finalValue}` + "<br>" + `(${diff})`;
-            } else {
-                finalPointsCell.textContent = finalValue;
-            }
-
-            // color highlighting
-            finalPointsCell.classList.remove("increase", "decrease");
-
-            if (finalValue > referenceValue) {
-                finalPointsCell.classList.add("increase");
-            } else if (finalValue < referenceValue) {
-                finalPointsCell.classList.add("decrease");
-            }
-
-        } else {
-            // normal behavior if no reference column yet
-            finalPointsCell.textContent = finalValue;
-        }
-
-        cnt++;
-
-        // cells[cnt].textContent = players[i - 1].stats.cs.toString(); cnt++;
-        defMeanCS += cs;
-        if (players[i - 1].deflPerc > 0 && !players[i - 1].isSink) {
-            meanCS += cs;
-        } else {
-            numNoDefl++;
-        }
-
-        if (cs > maxCS)
-            maxCS = cs;
-        if (cs < minCS)
-            minCS = cs;
-    }
-    // If at least 1 player has deflector, return meanCS minus those without deflector. If all no deflector, just return mean of all
-    if (numPlayers > numNoDefl) {
-        meanCS /= (numPlayers - numNoDefl);
-    } else {
-        meanCS = defMeanCS / numPlayers;
-    }
-
-    return [meanCS, maxCS, minCS];
-}
-
-function fillTable2(players, completionTime, targetEggAmount, duration, new2p0) {
-    const numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-    const table = document.getElementById('playersTable');
-
-    if (numPlayers === 0) return;
-
-    syncReferenceCS(players);
-
-    const rows = table.getElementsByTagName('tr');
-    maxCS = 0;
-    meanCS = 0;
-    minCS = 1e15;
-    numNoDefl = 0;
-    defMeanCS = 0;
-    durDays = duration / 60 / 60 / 24;
-    const BT_txt = '<img src="https://staabass.netlify.app/images/b_icon_token.png" width="15" height="15" alt="Tach" align="center">';
-    const CR_txt = '<img src="https://staabass.netlify.app/images/CR.png" width="30" height="15" alt="Tach" align="center">';
-    const tachImage = '<img src="https://staabass.netlify.app/images/afx_tachyon_stone_4.png" width="15" height="15" alt="Tach" align="center">';
-    const quantImage = '<img src="https://staabass.netlify.app/images/afx_quantum_stone_4.png" width="15" height="15" alt="Tach" align="center">';
-
-    for (let i = 1; i < rows.length; i++) { // Skip header row
-        const cells = rows[i].getElementsByTagName('td');
-        //const playerNameInput = document.getElementById(`playerName${i - 1}`);
-        //const playerName = playerNameInput ? playerNameInput.value : `Player ${i - 1}`;
-        cnt = 0;
-        cells[cnt].innerHTML = players[i - 1].name; // Update player name in table
-        T = players[i - 1].isSink ? 2 : (document.getElementById('tokenToggle').checked ? 10 : 0);
-        T = (numPlayers === 1) ? 0 : T;
-
-        if (players[i - 1].flags.isSink && !new2p0) {
-            cells[cnt].innerHTML += "<br> &#x1FAC2;" + "<br>" + calcSinkCR(numPlayers, durDays) + CR_txt + ", " + T + BT_txt;
-        }
-        cnt++;
-        //cells[0].innerHTML += "<br> &#x1FAC2;" + "<br>" + calcSinkCR(numPlayers, durDays) + "&#x1F413," + T + "&#x1FA99";
-        colels = "<span style=\"color: #00CC66\">";
-        colele = "</span>";
-        colsrs = "";
-        colsre = "";
-        if (players[i - 1].rates.shipRate < players[i - 1].rates.layRate) {
-            colsrs = "<span style=\"color: #00CC66\">";
-            colsre = "</span>";
-            colels = "";
-            colele = "";
-        }
-        cells[cnt].innerHTML = players[i - 1].stats.TE; cnt++;
-        // Show players ELR
-        cells[cnt].innerHTML = colels + (Math.round((players[i - 1].rates.layRate / 1e9)) / 1e6).toString() + colele + "<br>" + players[i - 1].stats.numTach + " " + tachImage; cnt++;
-        // Show players SR
-        cells[cnt].innerHTML = colsrs + (Math.round((players[i - 1].rates.shipRate / 1e9)) / 1e6).toString() + colsre + "<br>" + players[i - 1].stats.numQuant + " " + quantImage; cnt++;
-        // Show players chickens
-        cells[cnt].textContent = commafy(players[i - 1].stats.chickens); cnt++;
-        // Show players contribtion ratio
-        cells[cnt].textContent = (Math.round(players[i - 1].stats.contributionRatio * 1e3) / 1e3).toString(); cnt++;
-        // Show players time to boost
-        //cells[cnt].textContent = players[i - 1].stats.timeToBoost == duration ? "N/A" : secondsToString(players[i - 1].stats.timeToBoost); cnt++;
-        cells[cnt].innerHTML = (players[i - 1].stats.timeToBoost == duration ? "N/A" : secondsToString(players[i - 1].stats.timeToBoost))
-            + "<br>" + secondsToString(players[i - 1].stats.boostingTime); cnt++;
-        // Show players BTV
-        cells[cnt].textContent = (Math.round(players[i - 1].stats.btvRat * 1e3) / 1e3).toString(); cnt++;
-        // Show players teamwork
-        cells[cnt].textContent = (Math.round(players[i - 1].stats.tw * 1e6) / 1e6).toString(); cnt++;
-
-        // Show players CS
-        const cs = players[i - 1].stats.cs;
-        //cells[cnt].textContent = cs.toString(); cnt++;
-        const finalPointsCell = cells[cnt];
-        const finalValue = players[i - 1].stats.cs;
-
-        // check if reference column exists
-        const referenceCell = rows[i].querySelector(".reference-col");
-        const referenceValue = getReferenceValue(referenceCell);
-
-        if (referenceValue !== null) {
-            const diff = finalValue - referenceValue;
-
-            // set text with difference
-            if (diff > 0) {
-                finalPointsCell.innerHTML = `${finalValue}` + "<br>" + `(+${diff})`;
-            } else if (diff < 0) {
-                finalPointsCell.innerHTML = `${finalValue}` + "<br>" + `(${diff})`;
-            } else {
-                finalPointsCell.textContent = finalValue;
-            }
-
-            // color highlighting
-            finalPointsCell.classList.remove("increase", "decrease");
-
-            if (finalValue > referenceValue) {
-                finalPointsCell.classList.add("increase");
-            } else if (finalValue < referenceValue) {
-                finalPointsCell.classList.add("decrease");
-            }
-
-        } else {
-            // normal behavior if no reference column yet
-            finalPointsCell.textContent = finalValue;
-        }
-
-        cnt++;
-
-
-
-        defMeanCS += cs;
-        if (players[i - 1].stats.deflectorPercent > 0 && !players[i - 1].flags.isSink) {
-            meanCS += cs;
-        } else {
-            numNoDefl++;
-        }
-        if (cs > maxCS)
-            maxCS = cs;
-        if (cs < minCS)
-            minCS = cs;
-    }
-    // If at least 1 player has deflector, return meanCS minus those without deflector. If all no deflector, just return mean of all
-    if (numPlayers > numNoDefl) {
-        meanCS /= (numPlayers - numNoDefl);
-    } else {
-        meanCS = defMeanCS / numPlayers;
-    }
-
-    return [meanCS, maxCS, minCS]
-}
-
-function getCSMaxMean(players, simConfig, coopResult) {
+function getCoopCS(players, simConfig, coopResult) {
+    let maxCS, meanCS, minCS, fair_share, durDays, numWithoutDeflector, contrib, btvRatio, tokenValue, chickenRuns, teamwork, cs;
     let { completionTime } = coopResult;
     let { numPlayers,
         duration
@@ -2551,34 +2077,37 @@ function getCSMaxMean(players, simConfig, coopResult) {
     maxCS = 0;
     meanCS = 0;
     minCS = 1000000;
-    fair_share = simConfig.targetEggAmount / numPlayers;
+    fair_share = simConfig.targetEggs / numPlayers;
     durDays = duration / 60 / 60 / 24;
-    numNoDefl = 0;
+    numWithoutDeflector = 0;
     players.forEach((player) => {
         contrib = player.stats.eggsDelivered / fair_share;
-        btvRat = player.stats.btv / completionTime;
-        T = player.isSink ? 2 : (simConfig.tokenToggle ? 10 : 0);
-        T = (numPlayers === 1) ? 0 : T;
-        crt = player.flags.isSink ? calcSinkCR(numPlayers, durDays) : (simConfig.crtRun ? 20 : numPlayers - 1);
-        crt = (numPlayers === 1) ? 0 : crt;
-        tw = getTeamwork(btvRat, numPlayers, durDays, crt, T, simConfig.new2p0);
-        cs = getCS(contrib, duration, completionTime, tw);
+        btvRatio = player.stats.btv / completionTime;
+        tokenValue = player.flags.isSink ? 2 : (simConfig.tokenValueMaxed ? 10 : 0);
+        tokenValue = (numPlayers === 1) ? 0 : tokenValue;
+        chickenRuns = player.flags.isSink ? calcSinkChickenRuns(numPlayers, durDays) : (simConfig.chickenRunsMaxed ? 20 : numPlayers - 1);
+        chickenRuns = (numPlayers === 1) ? 0 : chickenRuns;
+        // Shown for sinks in the results table
+        player.stats.sinkChickenRuns = calcSinkChickenRuns(numPlayers, durDays);
+        player.stats.tokenValue = tokenValue;
+        teamwork = getTeamwork(btvRatio, numPlayers, durDays, chickenRuns, tokenValue, simConfig.newRuns);
+        cs = getCS(contrib, duration, completionTime, teamwork, simConfig.newRuns);
         player.stats.contributionRatio = contrib;
-        player.stats.btvRat = btvRat;
-        player.stats.tw = tw;
+        player.stats.btvRatio = btvRatio;
+        player.stats.teamwork = teamwork;
         player.stats.cs = cs;
         if (player.stats.deflectorPercent > 0 && !player.flags.isSink) {
             meanCS += cs;
         } else {
-            numNoDefl++;
+            numWithoutDeflector++;
         }
         if (cs > maxCS)
             maxCS = cs;
         if (cs < minCS)
             minCS = cs;
     });
-    if (numPlayers > numNoDefl) {
-        meanCS /= (numPlayers - numNoDefl);
+    if (numPlayers > numWithoutDeflector) {
+        meanCS /= (numPlayers - numWithoutDeflector);
     } else {
         meanCS = meanCS / numPlayers;
     }
@@ -2586,21 +2115,22 @@ function getCSMaxMean(players, simConfig, coopResult) {
     return [meanCS, maxCS, minCS]
 }
 
-function calcSinkCR(numPlayers, durDays) {
+function calcSinkChickenRuns(numPlayers, durDays) {
+    let targetChickenRuns, runSessions, sinkRuns;
     // Take care of solo and duo contracts first
     if (numPlayers < 3)
         return (numPlayers - 1);
-    // calculate targetCR
-    targetCR = Math.ceil(durDays * numPlayers / 2)
-    if (targetCR > 20)
-        targetCR = 20;
+    // calculate targetChickenRuns
+    targetChickenRuns = Math.ceil(durDays * numPlayers / 2)
+    if (targetChickenRuns > 20)
+        targetChickenRuns = 20;
     // Calculate number of kicks needed for others needed to reach max
-    runSessions = Math.ceil((targetCR - 1) / (numPlayers - 2)); // -1 for removing sink from equation as can only run once / Number of runs per session (no sink, no selfrun)
+    runSessions = Math.ceil((targetChickenRuns - 1) / (numPlayers - 2)); // -1 for removing sink from equation as can only run once / Number of runs per session (no sink, no selfrun)
     sinkRuns = runSessions * (numPlayers - 1);
     return sinkRuns;
 }
 
-// Note: totDeflector is total coop deflector %
+// totalDeflectorPercent below is the total coop deflector %.
 // Rates used for the unused deflector estimate. A player who swapped early stops at
 // lay rate = shipping, which would always read as 0% unused; what matters is the lay
 // rate they could reach at full habs. Everyone else: their actual rates.
@@ -2611,54 +2141,40 @@ function rateAtMaxHab(player) {
     return player.rates;
 }
 
-function getDeflectorDropPerc(players, totDeflector, siabCoop) {
-    // Check if solo
-    if (players.length < 2) return [totDeflector, totDeflector];
-
-
-    val1 = 0;
-    // Find player with lowest elr/sr ratio, and save their deflector multiplier
-    elrDivSrMin = Infinity;
-    def = (totDeflector - players[0].stats.deflectorPercent) / 100 + 1;
-    players.forEach((player, index) => {
-        const r = rateAtMaxHab(player);
-        currentPlayer = r.layRate / r.shipRate;
-        if (currentPlayer < elrDivSrMin) {
-            elrDivSrMin = currentPlayer;
-            def = (totDeflector - player.stats.deflectorPercent) / 100 + 1;
+// Unused deflector % for one set of rates: how much the player closest to shipping-capped
+// could lose before dropping below it. view(player) gives the rates and deflector to use.
+function calcUnusedDeflectorPercent(players, totalDeflectorPercent, view) {
+    let minRatio = Infinity;
+    let otherDeflectorMult = (totalDeflectorPercent - view(players[0]).deflectorPercent) / 100 + 1;
+    players.forEach(player => {
+        const v = view(player);
+        const ratio = v.rates.layRate / v.rates.shipRate;
+        if (ratio < minRatio) {
+            minRatio = ratio;
+            otherDeflectorMult = (totalDeflectorPercent - v.deflectorPercent) / 100 + 1;
         }
     });
+    // Only if everyone is shipping capped
+    return minRatio >= 1 ? (otherDeflectorMult - 1) * 100 - (otherDeflectorMult / minRatio - 1) * 100 : 0;
+}
 
-    // Check if anyone is not shipping capped
-    if (elrDivSrMin >= 1)
-        val1 = (def - 1) * 100 - (def / elrDivSrMin - 1) * 100;
+// [before the SIAB swap, after it]; without a SIAB the first is 0
+function getUnusedDeflectorPercents(players, totalDeflectorPercent, siabCoop) {
+    // Check if solo
+    if (players.length < 2) return [totalDeflectorPercent, totalDeflectorPercent];
 
-    val0 = 0;
-    // Check rates before swap
-    elrDivSrMin2 = Infinity;
-    if (siabCoop) {
-        //elrDivSrMin2 = players[0].beforeSwap.rates.layRate / players[0].beforeSwap.rates.shipRate;
-        def2 = (totDeflector - players[0].beforeSwap.stats.deflectorPercent) / 100 + 1;
-        players.forEach((player, index) => {
-            const rb = player.beforeSwap.ratesAtMaxHab || player.beforeSwap.rates;
-            currentPlayer = rb.layRate / rb.shipRate;
-            if (currentPlayer < elrDivSrMin2) {
-                elrDivSrMin2 = currentPlayer;
-                def2 = (totDeflector - player.beforeSwap.stats.deflectorPercent) / 100 + 1;
-            }
-        });
-        if (elrDivSrMin2 >= 1)
-            val0 = (def2 - 1) * 100 - (def2 / elrDivSrMin2 - 1) * 100;
-        // swap variables
-        /*x = val0;
-        val0 = val1;
-        val1 = x;*/
-    }
+    const after = calcUnusedDeflectorPercent(players, totalDeflectorPercent, player => ({
+        rates: rateAtMaxHab(player),
+        deflectorPercent: player.stats.deflectorPercent
+    }));
+    const before = siabCoop
+        ? calcUnusedDeflectorPercent(players, totalDeflectorPercent, player => ({
+            rates: player.beforeSwap.ratesAtMaxHab || player.beforeSwap.rates,
+            deflectorPercent: player.beforeSwap.stats.deflectorPercent
+        }))
+        : 0;
 
-
-
-    // Check how much deflector % could be dropped for player with smallest elr/sr
-    return [Math.min(Math.floor(val0), Math.round(totDeflector)), Math.min(Math.floor(val1), Math.round(totDeflector))];
+    return [Math.min(Math.floor(before), Math.round(totalDeflectorPercent)), Math.min(Math.floor(after), Math.round(totalDeflectorPercent))];
 }
 
 // Helper: write max/mean CS cells with optional ref+delta display
@@ -2685,36 +2201,33 @@ function setCoopCSCells(maxCSVal, meanCSVal, cells) {
     writeCell(cells[3], meanCSVal, refMean);
 }
 
-function fillTableCoop(results, deflectorDropPerc) {
+// Coop results row. When a SIAB was swapped out before completion, the production rate
+// and unused-deflector cells show two lines: before the swap, then after.
+// unusedDeflectorPercent is after the swap (or the only value), unusedDeflectorPercentBeforeSwap before it.
+function fillCoopTable(results, unusedDeflectorPercent, unusedDeflectorPercentBeforeSwap) {
     const table = document.getElementById('coopTable');
     const rows = table.getElementsByTagName('tr');
     const cells = rows[1].getElementsByTagName('td');
-    cells[0].textContent = (Math.round((results.coopRate / 1e9)) / 1e6).toString();
+    const rate = r => (Math.round((r / 1e9)) / 1e6).toString();
+    const stacked = results.siabActive
+        && Math.round(results.siabSwapTime) < Math.round(results.completionTime);
+    if (stacked) {
+        cells[0].innerHTML = rate(results.coopRateBeforeSwap) + "<br>" + rate(results.coopRate);
+    } else {
+        cells[0].textContent = rate(results.coopRate);
+    }
     cells[1].textContent = secondsToString(results.completionTime).toString();
     setCoopCSCells(results.maxCS, Math.round(results.meanCS * 1e2) / 1e2, cells);
-    cells[4].textContent = results.totalDeflector.toString() + '%';
-    cells[5].textContent = deflectorDropPerc + '%';
-}
-
-function fillTableCoopSIAB(results, deflectorDropPerc, deflectorDropPerc2) {
-    const table = document.getElementById('coopTable');
-    const rows = table.getElementsByTagName('tr');
-    const cells = rows[1].getElementsByTagName('td');
-    if (Math.round(results.siabSwapTime) < Math.round(results.completionTime))
-        cells[0].innerHTML = (Math.round((results.coopRateBeforeSwap / 1e9)) / 1e6).toString() + "<br>" + (Math.round((results.coopRate / 1e9)) / 1e6).toString();
-    else
-        cells[0].innerHTML = (Math.round((results.coopRate / 1e9)) / 1e6).toString();
-    cells[1].textContent = secondsToString(results.completionTime).toString();
-    setCoopCSCells(results.maxCS, Math.round(results.meanCS * 1e2) / 1e2, cells);
-    cells[4].textContent = results.totalDeflector.toString() + '%';
-    if (Math.round(results.siabSwapTime) >= Math.round(results.completionTime))
-        cells[5].textContent = deflectorDropPerc + '%';
-    else
-        cells[5].innerHTML = deflectorDropPerc + '%' + "<br>" + deflectorDropPerc2 + '%';
+    cells[4].textContent = results.totalDeflectorPercent.toString() + '%';
+    if (stacked) {
+        cells[5].innerHTML = unusedDeflectorPercentBeforeSwap + '%' + "<br>" + unusedDeflectorPercent + '%';
+    } else {
+        cells[5].textContent = unusedDeflectorPercent + '%';
+    }
 }
 
 function commafy(num) {
-    var str = num.toString().split('.');
+    const str = num.toString().split('.');
     if (str[0].length >= 5) {
         str[0] = str[0].replace(/(\d)(?=(\d{3})+$)/g, '$1,');
     }
@@ -2725,6 +2238,7 @@ function commafy(num) {
 }
 
 function secondsToString(sec) {
+    let days, hours, minutes, seconds, pday, phr, str;
     days = Math.floor(sec / 3600 / 24);
     sec %= 3600 * 24;
     hours = Math.floor(sec / 3600);
@@ -2741,116 +2255,108 @@ function secondsToString(sec) {
 
     return str;
 
-    /*
-    const date = new Date(null);
-    date.setSeconds(sec); // specify value for SECONDS here
-    const result = date.toISOString().slice(11-3, 19);
-    return result;
-    */
 }
 
-function getCS(contributionRatio, originalLength, completionTime, tw) {
+function getCS(contributionRatio, originalLength, completionTime, teamwork, newRuns) {
+    let cs, contributionFactor;
     cs = 1 + originalLength / 259200;
     cs *= 7;
-    fac = contributionRatio > 2.5 ? 0.02221 * Math.min(contributionRatio, 12.5) + 4.386486 : 3 * Math.pow(contributionRatio, 0.15) + 1;
-    cs *= fac;
+    contributionFactor = contributionRatio > 2.5 ? 0.02221 * Math.min(contributionRatio, 12.5) + 4.386486 : 3 * Math.pow(contributionRatio, 0.15) + 1;
+    cs *= contributionFactor;
     cs *= 4 * Math.pow((1 - completionTime / originalLength), 3) + 1;
-    cs *= (0.19 * tw + 1);
-    if (document.getElementById('cxpToggle').checked) {
-        cs *= 1.05; // Kev Fudge Factor
+    cs *= (0.19 * teamwork + 1);
+    if (newRuns) {
+        cs *= 1.05; // Kev Fudge Factor: +5% CS for New Runs (after 12/22/2025)
     }
     cs = Math.ceil(cs * 187.5);
     return cs;
 }
 
-function getTeamwork(btvRat, numPlayers, durDays, crt, T, new2p0) {
-    B = Math.min(btvRat, 2);
-    crt = Math.min(crt, 20);
+function getTeamwork(btvRatio, numPlayers, durDays, chickenRuns, tokenValue, newRuns) {
+    let B, CR, fCR;
+    B = Math.min(btvRatio, 2);
+    chickenRuns = Math.min(chickenRuns, 20);
     fCR = Math.max(12 / numPlayers / durDays, 0.3);
-    CR = Math.min(fCR * crt, 6);
-    if (new2p0) {
+    CR = Math.min(fCR * chickenRuns, 6);
+    if (newRuns) {
         if (numPlayers > 1) {
             CR = 5;
         } else {
             CR = 0;
         }
-        T = 0;
+        tokenValue = 0;
     }
-    return (5 * B + CR + T) / 19;
+    return (5 * B + CR + tokenValue) / 19;
 }
 
-function updateArtis(playerIndex, player) {
-    defl = 0;
-    siab = 0;
+function updateArtis(player) {
+    let deflectorPercent, siabPercent;
+    deflectorPercent = 0;
+    siabPercent = 0;
     // Get selected arti's
     for (let i = 0; i <= 3; i++) {
-        //const selectElement = document.getElementById(`player${playerIndex}_item${i}`);
-        //const name = selectElement.value;
-        //x = itemLists[i].find(item => item.name === name);
-        defl += (player.artifacts[i].deflectorPercent);
-        siab += (player.artifacts[i].siabPercent);
+        deflectorPercent += (player.artifacts[i].deflectorPercent);
+        siabPercent += (player.artifacts[i].siabPercent);
     }
-    player.stats.deflectorPercent = defl;
-    player.stats.siabPercent = siab;
+    player.stats.deflectorPercent = deflectorPercent;
+    player.stats.siabPercent = siabPercent;
 }
 
-function getMaxChickens(playerIndex) {
-    chick = 11340000000;
+function getMaxChickens(player) {
+    let habSpace, slotItem;
+    habSpace = 11340000000;
     // Get selected arti's
     for (let i = 1; i <= 4; i++) {
-        const selectElement = document.getElementById(`player${playerIndex}_item${i}`);
-        const name = selectElement.value;
-        x = itemLists[i].find(item => item.name === name);
-        // Multiply chik
-        chick *= (x.chickmult);
+        const name = slotValue(player, i);
+        slotItem = itemLists[i].find(item => item.name === name);
+        // Multiply chickens
+        habSpace *= (slotItem.habSpaceMult);
     }
 
     // Get Modifier
-    const selectMod = document.getElementById(`mod-name`);
-    const name = selectMod.value;
-    if (name === 'Hab Space') {
-        const modMult = document.getElementById(`modifiers`);
-        chick *= modMult.value;
+    if (settingValue('modifierType') === 'Hab Space') {
+        habSpace *= state.settings.modifierMult;
     }
 
     // Get Colleggtibles
-    chick *= document.getElementById(`Shipping-colleggtible${playerIndex}`).checked ? 1.05 : 1;
+    habSpace *= player.colleggtibles ? 1.05 : 1;
 
 
-    return Math.floor(chick);
+    return Math.floor(habSpace);
 }
 
-function getDeflectorPerc(playerIndex) {
-    defl = 0;
+function getDeflectorPercent(player) {
+    let deflectorPercent, slotItem;
+    deflectorPercent = 0;
     // Get selected arti's
     for (let i = 5; i <= 8; i++) {
-        const selectElement = document.getElementById(`player${playerIndex}_item${i}`);
-        const name = selectElement.value;
-        x = itemLists[i + 1].find(item => item.name === name);
+        const name = slotValue(player, i);
+        slotItem = itemLists[i + 1].find(item => item.name === name);
         // Multiply ihr
-        defl += (x.deflectorPercent);
+        deflectorPercent += (slotItem.deflectorPercent);
     }
 
-    return defl;
+    return deflectorPercent;
 }
 
-function getSIABPerc(playerIndex) {
-    siab = 0;
+function getSIABPercent(player) {
+    let siabPercent, slotItem;
+    siabPercent = 0;
     // Get selected arti's
     for (let i = 5; i <= 8; i++) {
-        const selectElement = document.getElementById(`player${playerIndex}_item${i}`);
-        const name = selectElement.value;
-        x = itemLists[i + 1].find(item => item.name === name);
+        const name = slotValue(player, i);
+        slotItem = itemLists[i + 1].find(item => item.name === name);
         // Multiply ihr
-        siab += (x.siabPercent);
+        siabPercent += (slotItem.siabPercent);
     }
 
-    return siab;
+    return siabPercent;
 }
 
 function playerBoosting(players, index) {
-    offset = players[index].flags.needsMirror == true ? 1 : 0;
-    players[index].stats.boostMulti = calcBoostMulti(players[index].tokens - offset);
+    let offset;
+    offset = players[index].flags.needsMirror ? 1 : 0;
+    players[index].stats.boostMult = calcBoostMult(players[index].tokens - offset);
     return players;
 }
 
@@ -2886,171 +2392,163 @@ function convertUnits(parameter, units) {
     return parameter * mult;
 }
 
-function calcIHR(playerIndex) {
+function calcIHR(player) {
+    let ihr, slotItem, colleggtibleIHRMult, teMult;
     ihr = 7440;
     // Get selected arti's
     for (let i = 5; i <= 8; i++) {
-        const selectElement = document.getElementById(`player${playerIndex}_item${i}`);
-        const name = selectElement.value;
-        x = itemLists[i + 1].find(item => item.name === name);
+        const name = slotValue(player, i);
+        slotItem = itemLists[i + 1].find(item => item.name === name);
         // Multiply ihr
-        ihr *= (x.ihrmult * Math.pow(1.04, x.slots));
+        ihr *= (slotItem.ihrMult * Math.pow(1.04, slotItem.slots));
     }
     // Get Modifier
-    const selectMod = document.getElementById(`mod-name`);
-    const name = selectMod.value;
-    if (name === 'IHR') {
-        const modMult = document.getElementById(`modifiers`);
-        ihr *= modMult.value;
+    if (settingValue('modifierType') === 'IHR') {
+        ihr *= state.settings.modifierMult;
     }
     // add colleggtible
-    colleggIHR = document.getElementById(`Shipping-colleggtible${playerIndex}`).checked ? 1.05 : 1;
-    ihr *= colleggIHR;
+    colleggtibleIHRMult = player.colleggtibles ? 1.05 : 1;
+    ihr *= colleggtibleIHRMult;
     // add TE
-    TEMult = Math.pow(1.01, document.getElementById(`playerTE${playerIndex}`).value);
-    ihr *= TEMult;
+    teMult = Math.pow(1.01, player.te);
+    ihr *= teMult;
 
     return Math.floor(ihr);
 }
 
 // IHR after the IHR set is swapped out: no chalice/monocle/life stones,
-// but modifier, colleggtible and TE still apply.
-function calcIHRLaySet(playerIndex) {
+// but modifierMult, colleggtible and TE still apply.
+function calcIHRLaySet(player) {
     let ihrLay = 7440;
-    if (document.getElementById('mod-name').value === 'IHR') {
-        ihrLay *= document.getElementById('modifiers').value;
+    if (settingValue('modifierType') === 'IHR') {
+        ihrLay *= state.settings.modifierMult;
     }
-    ihrLay *= document.getElementById(`Shipping-colleggtible${playerIndex}`).checked ? 1.05 : 1;
-    ihrLay *= Math.pow(1.01, document.getElementById(`playerTE${playerIndex}`).value);
+    ihrLay *= player.colleggtibles ? 1.05 : 1;
+    ihrLay *= Math.pow(1.01, player.te);
     return Math.floor(ihrLay);
 }
 
 function calcRateSIABRemoved(players) {
+    let totalDeflectorPercent, layRate, shipRate, totalSlotsAvailable;
 
     // First, get everyone's deflector total
-    totDeflector = 0;
-    players.forEach((player, index) => {
-        totDeflector += player.stats.deflectorPercent;
+    totalDeflectorPercent = 0;
+    players.forEach(player => {
+        totalDeflectorPercent += player.stats.deflectorPercent;
     });
 
     // Update Rates
-    players.forEach((player, index) => {
-        elr = player.stats.chickens * player.rates.baseELR;
-        sr = player.rates.baseShip;
-        totSlotsAvailable = 0;
+    players.forEach(player => {
+        layRate = player.stats.chickens * player.rates.baseLayRate;
+        shipRate = player.rates.baseShipRate;
+        totalSlotsAvailable = 0;
         const atMaxHab = player.stats.maxChickens === player.stats.chickens;
         // Early-swapped player below habsize: tops up to the new set's target (below)
         const topUp = !atMaxHab && player.flags.swapped;
-        if (atMaxHab || player.flags.swapped) {
+        const onLaySet = atMaxHab || player.flags.swapped;
+        let numTach, numQuant;
+        if (onLaySet) {
             for (let i = 0; i <= 3; i++) {
                 // Remove SIAB
                 if (player.artifacts[i].siabPercent > 0) {
                     player.artifacts[i] = itemLists[i + 1][0];
                     // Gusset replaced, Max chickens instantly
-                    if (i == 3) {
-                        // *= x.chickmult;
+                    if (i === 3) {
+                        // *= x.habSpaceMult;
                         if (atMaxHab) {
-                            player.stats.chickens *= player.artifacts[i].chickmult;
-                            elr *= player.artifacts[i].chickmult;
+                            player.stats.chickens *= player.artifacts[i].habSpaceMult;
+                            layRate *= player.artifacts[i].habSpaceMult;
                         }
-                        player.stats.maxChickens *= player.artifacts[i].chickmult;
+                        player.stats.maxChickens *= player.artifacts[i].habSpaceMult;
                     }
                 }
-                elr *= player.artifacts[i].elrmult;
-                sr *= player.artifacts[i].srmult;
-                totSlotsAvailable += player.artifacts[i].slots;
+                layRate *= player.artifacts[i].layRateMult;
+                shipRate *= player.artifacts[i].shipRateMult;
+                totalSlotsAvailable += player.artifacts[i].slots;
             }
         }
 
-        elr *= (1 + (totDeflector - player.stats.deflectorPercent) / 100);
-        [elr, sr, numTach, numQuant] = optimizeStones(elr, sr, totSlotsAvailable);
+        layRate *= (1 + (totalDeflectorPercent - player.stats.deflectorPercent) / 100);
+        [layRate, shipRate, numTach, numQuant] = optimizeStones(layRate, shipRate, totalSlotsAvailable);
 
         if (topUp) {
             // Same "chickens appear instantly" assumption as the gusset case above:
             // hatch up to what the new set needs to stay shipping-capped.
-            player.stats.otherDefl = totDeflector - player.stats.deflectorPercent;
+            player.stats.otherDeflectorPercent = totalDeflectorPercent - player.stats.deflectorPercent;
             player.updateSwapTarget();
             player.stats.chickens = Math.max(player.stats.chickens, player.stats.chickensNeeded);
-            ({ layRate: elr, shipRate: sr, numTach, numQuant } = player.calcLaySetRates(player.stats.chickens));
+            ({ layRate: layRate, shipRate: shipRate, numTach, numQuant } = player.calcLaySetRates(player.stats.chickens));
         }
 
-        player.rates.layRate = elr;
-        player.rates.shipRate = sr;
-        player.rates.deliveryRate = Math.min(elr, sr);
-        player.stats.numTach = numTach;
-        player.stats.numQuant = numQuant;
+        player.rates.layRate = layRate;
+        player.rates.shipRate = shipRate;
+        player.rates.deliveryRate = Math.min(layRate, shipRate);
+        // Stones only apply on the lay-rate set; null means the table shows no stone count
+        player.stats.numTach = onLaySet ? numTach : null;
+        player.stats.numQuant = onLaySet ? numQuant : null;
 
     });
     // Define base rates
 
 
-    totDeflector = 0;
-
-
-
-
-
-    //if (players[playerIndex].stats.maxChickens === chickens) {
-
-    // }
-
-
-    // return [elr, sr, chickens, chickens, numTach, numQuant]; // eggs/hr
+    totalDeflectorPercent = 0;
 }
 
 
 
 function calcRate(playerIndex, chickens, players) {
-    elr = chickens * players[playerIndex].rates.baseELR; // eggs/hr
-    sr = players[playerIndex].rates.baseShip;
-    totDeflector = 0;
-    totSlotsAvailable = 0;
+    let layRate, shipRate, totalDeflectorPercent, totalSlotsAvailable, numTach, numQuant;
+    layRate = chickens * players[playerIndex].rates.baseLayRate; // eggs/hr
+    shipRate = players[playerIndex].rates.baseShipRate;
+    totalDeflectorPercent = 0;
+    totalSlotsAvailable = 0;
     const useLaySet = players[playerIndex].flags.swapped || players[playerIndex].stats.maxChickens === chickens;
     if (useLaySet) {
         for (let i = 0; i <= 3; i++) {
-            elr *= players[playerIndex].artifacts[i].elrmult;
-            sr *= players[playerIndex].artifacts[i].srmult;
-            totSlotsAvailable += players[playerIndex].artifacts[i].slots;
+            layRate *= players[playerIndex].artifacts[i].layRateMult;
+            shipRate *= players[playerIndex].artifacts[i].shipRateMult;
+            totalSlotsAvailable += players[playerIndex].artifacts[i].slots;
         }
     }
 
 
     // Get everyones deflectors
     for (let i = 0; i < players.length; i++) {
-        if (i != playerIndex) {
-            totDeflector += players[i].stats.deflectorPercent;
+        if (i !== playerIndex) {
+            totalDeflectorPercent += players[i].stats.deflectorPercent;
         }
     }
-    elr *= (1 + totDeflector / 100);
+    layRate *= (1 + totalDeflectorPercent / 100);
     if (useLaySet) {
-        [elr, sr, numTach, numQuant] = optimizeStones(elr, sr, totSlotsAvailable);
+        [layRate, shipRate, numTach, numQuant] = optimizeStones(layRate, shipRate, totalSlotsAvailable);
     }
     // Update player class
-    players[playerIndex].rates.layRate = elr;
-    players[playerIndex].rates.shipRate = sr;
-    players[playerIndex].rates.deliveryRate = Math.min(elr, sr);
+    players[playerIndex].rates.layRate = layRate;
+    players[playerIndex].rates.shipRate = shipRate;
+    players[playerIndex].rates.deliveryRate = Math.min(layRate, shipRate);
     players[playerIndex].stats.chickens = chickens;
-    players[playerIndex].stats.numTach = numTach;
-    players[playerIndex].stats.numQuant = numQuant;
+    // Stones only apply on the lay-rate set; null means the table shows no stone count
+    players[playerIndex].stats.numTach = useLaySet ? numTach : null;
+    players[playerIndex].stats.numQuant = useLaySet ? numQuant : null;
 }
 
-function optimizeStones(elr, sr, totSlots) {
-    numTach = 0;
-    numQuant = 0;
-    for (let i = 0; i < totSlots; i++) {
-        if (elr < sr) {
-            elr *= 1.05;
+function optimizeStones(layRate, shipRate, totalSlots) {
+    let numTach = 0;
+    let numQuant = 0;
+    for (let i = 0; i < totalSlots; i++) {
+        if (layRate < shipRate) {
+            layRate *= 1.05;
             numTach++;
         }
         else {
-            sr *= 1.05;
+            shipRate *= 1.05;
             numQuant++;
         }
     }
-    return [elr, sr, numTach, numQuant];
+    return [layRate, shipRate, numTach, numQuant];
 }
 
-function calcBoostMulti(tokens) {
+function calcBoostMult(tokens) {
     let mult;
     switch (tokens) {
         case 1:
@@ -3098,24 +2596,6 @@ function calcBoostMulti(tokens) {
     return mult;
 }
 
-function updateImage(playerIndex, ItemIndex) {
-    // Get dropdown Menu
-    const selectElement = document.getElementById(`player${playerIndex}_item${ItemIndex}`);
-    // Get new selected value
-    const value = selectElement.value;
-    if (value[2] === 'L') {
-        tmp = 0;
-    }
-    const imageContainer = document.getElementById(`imageContainer${playerIndex}`);
-    const selectedItemObj = itemLists[ItemIndex].find(item => item.name === ItemIndex);
-
-    if (selectedItemObj) {
-        imageContainer.innerHTML = `<img src="${selectedItemObj.image}" alt="${selectedItemObj.name}">`;
-    } else {
-        imageContainer.innerHTML = '';
-    }
-}
-
 // Dark/Light Mode Toggle
 document.getElementById('modeToggle').addEventListener('change', (event) => {
     if (event.target.checked) {
@@ -3133,11 +2613,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('modeToggle').checked = true;
 });
 
-// singleStr = crtToggle tokenToggle GGToggle eggUnit durUnit mod-name cxpToggle
+// singleStr = crtToggle tokenValueMaxed GGToggle eggUnit durUnit mod-name cxpToggle
 // singleStr2 = 1 Mirror Collegg Sink Creator artifacts
-// data = singleStr crttime mpft duration targetEggAmount tokenTimer modifiers numPlayers btvTarget {name playerTokens TE singleStr2}
+// data = singleStr crttime minPerTokenGift duration targetEggs tokenTimer modifiers numPlayers btvTarget {name playerTokens TE singleStr2}
 
-function gatherDOMData(overrideTokens = null) {
+// Writes the share link's two data parts from the list (players and settings).
+// Returns [data, data2, compressedNames]. `tokens` overrides each player's tokens (the
+// optimizer uses it for its best-result link).
+function encodeState(state, { tokens: overrideTokens = null } = {}) {
 
     const SEPARATOR = '-';
     const data = [];
@@ -3145,40 +2628,34 @@ function gatherDOMData(overrideTokens = null) {
     const singleStr = [];
     const singleStr2 = [];
 
-    singleStr.push(convertBool(document.getElementById('crtToggle').checked));
-    singleStr.push(convertBool(document.getElementById('tokenToggle').checked));
-    singleStr.push(convertBool(document.getElementById('GGToggle').checked));
-    singleStr.push(document.getElementById('eggUnit').selectedIndex);
-    singleStr.push(document.getElementById('durUnit').selectedIndex);
-    singleStr.push(document.getElementById('mod-name').selectedIndex);
-    singleStr.push(convertBool(document.getElementById('cxpToggle').checked));
+    const st = state.settings;
+    singleStr.push(convertBool(st.chickenRunsMaxed));
+    singleStr.push(convertBool(st.tokenValueMaxed));
+    singleStr.push(convertBool(st.generousGifts));
+    singleStr.push(st.eggUnit);
+    singleStr.push(st.durUnit);
+    singleStr.push(st.modifierType);
+    singleStr.push(convertBool(st.newRuns));
 
     data.push(singleStr.join(''));
 
-    data.push(convertString(document.getElementById('crttime').value));
-    data.push(convertString(document.getElementById('mpft').value));
-    data.push(convertString(document.getElementById('duration').value));
-    data.push(convertString(document.getElementById('targetEggAmount').value));
-    data.push(convertString(document.getElementById('tokenTimer').value));
-    data.push(convertString(document.getElementById('modifiers').value));
+    data.push(convertString(st.joinDelay));
+    data.push(convertString(st.minPerTokenGift));
+    data.push(convertString(st.duration));
+    data.push(convertString(st.targetEggs));
+    data.push(convertString(st.tokenTimer));
+    data.push(convertString(st.modifierMult));
 
-    const numPlayers = convertString(document.getElementById('numPlayers').value);
+    const numPlayers = String(state.players.length);
     data.push(numPlayers);
 
-    data.push(convertString(document.getElementById('btvTarget').value));
+    data.push(convertString(st.btvTarget));
 
-    const playersContainer = document.getElementById('playersContainer');
-    const playerDivs = Array.from(playersContainer.children);
-
-    const orderedPlayers = playerDivs.map(div =>
-        parseInt(div.id.split('-')[1])
-    );
+    const orderedPlayers = state.players;
 
     // -------- detect prefix compression --------
 
-    const names = orderedPlayers.map(k =>
-        document.getElementById(`playerName${k}`).value
-    );
+    const names = orderedPlayers.map(p => p.name);
 
     let useCompressedNames = false;
     let prefix = '';
@@ -3216,32 +2693,32 @@ function gatherDOMData(overrideTokens = null) {
 
     for (let i = 0; i < numPlayers; i++) {
 
-        const k = orderedPlayers[i];
+        const p = orderedPlayers[i];
 
         const tokens = Array.isArray(overrideTokens)
             ? overrideTokens[i]
-            : remDash(document.getElementById(`playerTokens${k}`).value);
+            : remDash(p.tokens);
 
-        const TE = remDash(document.getElementById(`playerTE${k}`).value);
+        const te = remDash(p.te);
 
         const bits = [];
 
-        bits.push(convertBool(document.getElementById(`playerMirror${k}`).checked));
-        bits.push(convertBool(document.getElementById(`Shipping-colleggtible${k}`).checked));
-        bits.push(convertBool(document.getElementById(`Sink${k}`).checked));
-        bits.push(convertBool(document.getElementById(`Creator${k}`).checked));
+        bits.push(convertBool(p.mirror));
+        bits.push(convertBool(p.colleggtibles));
+        bits.push(convertBool(p.sink));
+        bits.push(convertBool(p.creator));
 
         // Write boosted set in OLD order: Metro(2), Comp(3), Gusset(4), Defl(1)
         // Write IHR set in OLD order: Chal(8), Monocle(7), IHRDefl(5), IHRSIAB(6)
         // This keeps URLs identical to old site for full backwards compatibility.
         for (let j of [2, 3, 4, 1, 8, 7, 5, 6]) {
-            const idx = document.getElementById(`player${k}_item${j}`).selectedIndex;
+            const idx = p.items[j - 1];
             bits.push(idx < 10 ? '0' + idx : idx);
         }
 
         players.push({
             tokens,
-            TE,
+            te,
             bits: bits.join('')
         });
     }
@@ -3260,7 +2737,7 @@ function gatherDOMData(overrideTokens = null) {
         while (
             i + count < players.length &&
             players[i + count].tokens === ref.tokens &&
-            players[i + count].TE === ref.TE &&
+            players[i + count].te === ref.te &&
             players[i + count].bits === ref.bits
         ) {
             count++;
@@ -3269,7 +2746,7 @@ function gatherDOMData(overrideTokens = null) {
         groups.push({
             count,
             tokens: ref.tokens,
-            TE: ref.TE,
+            te: ref.te,
             bits: ref.bits
         });
 
@@ -3281,26 +2758,24 @@ function gatherDOMData(overrideTokens = null) {
         groups.forEach(g => {
             data.push(g.count);
             data.push(g.tokens);
-            data.push(g.TE);
+            data.push(g.te);
         });
     } else {
         for (let i = 0; i < numPlayers; i++) {
 
-            const k = orderedPlayers[i];
+            const p = orderedPlayers[i];
 
-            const name = remDash(
-                document.getElementById(`playerName${k}`).value
-            );
+            const name = remDash(p.name);
 
             const tokens = Array.isArray(overrideTokens)
                 ? overrideTokens[i]
-                : remDash(document.getElementById(`playerTokens${k}`).value);
+                : remDash(p.tokens);
 
-            const TE = remDash(document.getElementById(`playerTE${k}`).value);
+            const te = remDash(p.te);
 
             data.push(name);
             data.push(tokens);
-            data.push(TE);
+            data.push(te);
         }
     }
 
@@ -3329,24 +2804,21 @@ function gatherDOMData(overrideTokens = null) {
 // Function to gather all input data
 
 function chunk16(x) {
+    let y, n, tmp;
     y = '';
     if (x.length < 16)
         return base62.encode(parseInt(x));
     else {
         n = Math.floor(x.length / 15);
         for (let i = 0; i < n; i++) {
-            //y += parseInt('1' + x.slice(i*15, 15 + i*15)).toString(36);
             // 8 is needed to force all chunks of 16 to length of base64=9
             tmp = '8' + x.slice(i * 15, 15 + i * 15);
-            yy = tmp.length;
             y += base62.encode(parseInt(tmp));
         }
         tmp = x.slice(n * 15);
 
-        //y += parseInt('1' + tmp).toString(36);
         y += base62.encode(parseInt('8' + tmp));
     }
-    tmp2 = y.length;
     return y;
 }
 
@@ -3355,11 +2827,11 @@ function chunk16(x) {
 // This function remaps the 8 two-char slot values in a player's bit string so
 // that old URLs load with the correct artifacts in the new slot positions.
 //
-// Boosted set:  old [metro][comp][gusset][defl]  → new [defl][metro][comp][gusset]
-// IHR set:      old [chal][monocle][ihrDefl][ihrSIAB] → new [ihrDefl][ihrSIAB][monocle][chal]
+// Boosted set:  old [metronome][comp][gusset][defl]  → new [defl][metronome][comp][gusset]
+// IHR set:      old [chal][monocle][ihrDeflector][ihrSIAB] → new [ihrDeflector][ihrSIAB][monocle][chal]
 //
 // IMPORTANT — VERSION BUMP REMINDER:
-// When curentURLEncodeVer is bumped (e.g. to 'v-6'), new URLs will already be
+// When currentURLEncodeVer is bumped (e.g. to 'v-6'), new URLs will already be
 // saved in the new slot order. Add a version guard here so the remap is only
 // applied to old versions (v-1 through v-5), e.g.:
 //   if (ver === 'v-6') return bits;   ← skip remap for new URLs
@@ -3369,28 +2841,29 @@ function chunk16(x) {
 // ─────────────────────────────────────────────────────────────────────────────
 function remapSlotOrder(bits, b) {
     // Boosted set (4 slots × 2 chars each, starting at b)
-    const metro = bits.slice(b + 0, b + 2);
-    const comp = bits.slice(b + 2, b + 4);
-    const gusset = bits.slice(b + 4, b + 6);
-    const defl = bits.slice(b + 6, b + 8);
+    const metronomeBits = bits.slice(b + 0, b + 2);
+    const compassBits = bits.slice(b + 2, b + 4);
+    const gussetBits = bits.slice(b + 4, b + 6);
+    const deflectorBits = bits.slice(b + 6, b + 8);
 
     // IHR set (next 4 slots × 2 chars, starting at b+8)
-    const chal = bits.slice(b + 8, b + 10);
-    const monocle = bits.slice(b + 10, b + 12);
-    const ihrDefl = bits.slice(b + 12, b + 14);
-    const ihrSIAB = bits.slice(b + 14, b + 16);
+    const chaliceBits = bits.slice(b + 8, b + 10);
+    const monocleBits = bits.slice(b + 10, b + 12);
+    const ihrDeflectorBits = bits.slice(b + 12, b + 14);
+    const ihrSIABBits = bits.slice(b + 14, b + 16);
 
     return (
         bits.slice(0, b) +
-        // Boosted set: new order defl, metro, comp, gusset
-        defl + metro + comp + gusset +
-        // IHR set: new order ihrDefl, ihrSIAB, monocle, chal
-        ihrDefl + ihrSIAB + monocle + chal +
+        // Boosted set: new order deflector, metronome, compass, gusset
+        deflectorBits + metronomeBits + compassBits + gussetBits +
+        // IHR set: new order deflector, SIAB, monocle, chalice
+        ihrDeflectorBits + ihrSIABBits + monocleBits + chaliceBits +
         bits.slice(b + 16)
     );
 }
 
 function unchunk16(x) {
+    let y, len, n, tmp;
     y = '';
     len = 9;
     if (x.length < 10)
@@ -3403,7 +2876,6 @@ function unchunk16(x) {
         }
         tmp = x.slice(n * len, x.length);
         // Convert back to integer, remove the first '8'
-        //y += parseInt(tmp, 36).toString().slice(1);
         y += base62.decode(tmp).toString().slice(1);
     }
     return y;
@@ -3411,9 +2883,10 @@ function unchunk16(x) {
 
 
 
-// Function to populate the form with data
-
-function populateData2(data, data2, ver) {
+// Reads a share link's two data parts into the list (players and settings), for every
+// link version (v-1 to v-5, v_5). Players are written as they are
+// read, so a link that fails part-way keeps the players read up to that point.
+function decodeState(data, data2, ver) {
 
     data2 = unchunk16(data2);
     data = data.split('-');
@@ -3434,26 +2907,26 @@ function populateData2(data, data2, ver) {
 
     const singleStr = data[offset].split('');
 
-    document.getElementById('crtToggle').checked = convertBoolBack(singleStr[0]);
-    document.getElementById('tokenToggle').checked = convertBoolBack(singleStr[1]);
-    document.getElementById('GGToggle').checked = convertBoolBack(singleStr[2]);
-    document.getElementById('eggUnit').selectedIndex = convertStringBack(singleStr[3]);
-    document.getElementById('durUnit').selectedIndex = convertStringBack(singleStr[4]);
-    document.getElementById('mod-name').selectedIndex = convertStringBack(singleStr[5]);
+    setSetting('chickenRunsMaxed', convertBoolBack(singleStr[0]));
+    setSetting('tokenValueMaxed', convertBoolBack(singleStr[1]));
+    setSetting('generousGifts', convertBoolBack(singleStr[2]));
+    setSetting('eggUnit', convertStringBack(singleStr[3]));
+    setSetting('durUnit', convertStringBack(singleStr[4]));
+    setSetting('modifierType', convertStringBack(singleStr[5]));
 
     let factor = 60;
 
     if (ver === 'v-5' || ver === 'v_5') {
-        document.getElementById('cxpToggle').checked = convertBoolBack(singleStr[6]);
+        setSetting('newRuns', convertBoolBack(singleStr[6]));
         factor = 1;
     }
 
-    document.getElementById('crttime').value = convertStringBack(data[offset + 1]) * factor;
-    document.getElementById('mpft').value = convertStringBack(data[offset + 2]);
-    document.getElementById('duration').value = convertStringBack(data[offset + 3]);
-    document.getElementById('targetEggAmount').value = convertStringBack(data[offset + 4]);
-    document.getElementById('tokenTimer').value = convertStringBack(data[offset + 5]);
-    document.getElementById('modifiers').value = convertStringBack(data[offset + 6]);
+    setSetting('joinDelay', convertStringBack(data[offset + 1]) * factor);
+    setSetting('minPerTokenGift', convertStringBack(data[offset + 2]));
+    setSetting('duration', convertStringBack(data[offset + 3]));
+    setSetting('targetEggs', convertStringBack(data[offset + 4]));
+    setSetting('tokenTimer', convertStringBack(data[offset + 5]));
+    setSetting('modifierMult', convertStringBack(data[offset + 6]));
 
     const numPlayers = convertStringBack(data[offset + 7]);
     document.getElementById('numPlayers').value = numPlayers;
@@ -3461,11 +2934,11 @@ function populateData2(data, data2, ver) {
     let cnt = offset + 8;
 
     if (ver !== 'v-1') {
-        document.getElementById('btvTarget').value = convertStringBack(data[cnt]);
+        setSetting('btvTarget', convertStringBack(data[cnt]));
         cnt++;
     }
 
-    generatePlayers();
+    generatePlayers(undefined, { run: false }); // the caller runs the sim once loading is done
 
     // ------------------------------------------------
     // Build player groups from DATA
@@ -3480,9 +2953,9 @@ function populateData2(data, data2, ver) {
 
             const count = parseInt(data[cnt]);
             const tokens = addDash(data[cnt + 1]);
-            const TE = addDash(data[cnt + 2]);
+            const te = addDash(data[cnt + 2]);
 
-            playerGroups.push({ count, tokens, TE });
+            playerGroups.push({ count, tokens, te });
 
             totalPlayers += count;
             cnt += 3;
@@ -3497,9 +2970,9 @@ function populateData2(data, data2, ver) {
             const name = rawName ? addDash(rawName) : "";
             const tokens = addDash(data[cnt]); cnt++;
 
-            let TE = '';
+            let te = '';
             if (ver === 'v-4' || ver === 'v-5') {
-                TE = addDash(data[cnt]);
+                te = addDash(data[cnt]);
                 cnt++;
             }
 
@@ -3507,7 +2980,7 @@ function populateData2(data, data2, ver) {
                 count: 1,
                 name,
                 tokens,
-                TE
+                te
             });
         }
     }
@@ -3545,30 +3018,29 @@ function populateData2(data, data2, ver) {
 
             // Player name
             if (useCompressedNames) {
-                document.getElementById(`playerName${i}`).value =
-                    prefix + ' ' + (startIndex + i);
+                setPlayerField(i, 'name', prefix + ' ' + (startIndex + i));
             } else {
-                document.getElementById(`playerName${i}`).value = group.name;
+                setPlayerField(i, 'name', group.name);
             }
 
             // Tokens
-            document.getElementById(`playerTokens${i}`).value = group.tokens;
+            setPlayerField(i, 'tokens', group.tokens);
 
             // TE
             if (ver === 'v-4' || ver === 'v-5' || ver === 'v_4' || ver === 'v_5') {
-                document.getElementById(`playerTE${i}`).value = group.TE;
+                setPlayerField(i, 'te', group.te);
             }
 
             // Booleans
-            document.getElementById(`playerMirror${i}`).checked = convertBoolBack(bits[b]); b++;
-            document.getElementById(`Shipping-colleggtible${i}`).checked = convertBoolBack(bits[b]); b++;
+            setPlayerField(i, 'mirror', convertBoolBack(bits[b])); b++;
+            setPlayerField(i, 'colleggtibles', convertBoolBack(bits[b])); b++;
 
             if (ver !== 'v-1') {
 
-                document.getElementById(`Sink${i}`).checked = convertBoolBack(bits[b]); b++;
+                setPlayerField(i, 'sink', convertBoolBack(bits[b])); b++;
 
                 if (ver !== 'v-2') {
-                    document.getElementById(`Creator${i}`).checked = convertBoolBack(bits[b]); b++;
+                    setPlayerField(i, 'creator', convertBoolBack(bits[b])); b++;
                 }
             }
 
@@ -3582,16 +3054,12 @@ function populateData2(data, data2, ver) {
             const remappedBits = remapSlotOrder(bits, b);
             for (let j = 1; j <= 8; j++) {
 
-                const element = document.getElementById(`player${i}_item${j}`);
-
-                element.selectedIndex = parseInt(remappedBits.slice(b, b + 2));
+                setSlot(i, j, parseInt(remappedBits.slice(b, b + 2)));
                 b += 2;
-
-                setColor(element);
             }
 
-            // The link buttons were injected before these values were applied,
-            // so their state has to be recomputed from what actually loaded.
+            // Players were created before these values were applied, so their link
+            // state has to be recomputed from what actually loaded.
             refreshLinkStateFromSelections(i);
 
             playerIndex++;
@@ -3599,16 +3067,17 @@ function populateData2(data, data2, ver) {
 
     });
 
-    populateTable();
+    writeResultNames();
 }
 
-function populateTable() {
+function writeResultNames() {
+    let name;
     const table = document.getElementById('playersTable');
     const rows = table.getElementsByTagName('tr');
     for (let i = 0; i < rows.length - 1; i++) { // Skip header row
-        pn = document.getElementById(`playerName${i}`).value;
+        name = state.players[i].name;
         const cells = rows[i + 1].getElementsByTagName('td');
-        cells[0].textContent = pn; // Update player name in table
+        cells[0].textContent = name; // Update player name in table
     }
 }
 
@@ -3617,7 +3086,7 @@ function convertBool(bool) {
 }
 
 function convertBoolBack(val) {
-    return val == 1 ? true : false;
+    return Number(val) === 1; // val is a link character, '0' or '1'
 }
 function convertString(data) {
     return data.toString().replace(/\./g, 'p');
@@ -3640,11 +3109,11 @@ function addDash(data) {
 
 // Function to convert data to base64 string
 function dataToBase64(data, data2) {
+    let dataB64, dataEncoded;
     dataB64 = btoa(encodeURIComponent(data));
     // Remove all '=' as they often occur many times
     dataB64 = dataB64.split('=');
     dataEncoded = dataB64[0] + "=" + data2;
-    //x = data2.length - data.length - tmp.length;
     return dataEncoded;
 }
 
@@ -3664,28 +3133,7 @@ function updateUrlWithBase64(base64Data) {
 
     window.history.replaceState({}, '', newUrl);
 
-    // Keep the old-site notice link in sync
-    const oldLink = document.getElementById('oldSiteLink');
-    if (oldLink) {
-        let oldUrl = 'https://srsandbox-old.netlify.app/?data=' + base64Data;
-        if (coopNameFromURL) {
-            const coopEncoded = btoa(encodeURIComponent(coopNameFromURL)).replace(/=+$/, '');
-            oldUrl += `&c=${coopEncoded}`;
-        }
-        oldLink.href = oldUrl;
-    }
 }
-/*
-function updateContractHeader() {
-    const header = document.getElementById("Contract Header");
-
-    if (coopNameFromURL != null && coopNameFromURL !== "") {
-        header.textContent = `Contract: ${coopNameFromURL}`;
-    } else {
-        header.textContent = "Contract Information";
-    }
-}
-*/
 
 
 function resetContractHeader() {
@@ -3727,22 +3175,9 @@ document.getElementById("contractNameInput")
             params.delete("c");
 
         }
-        /*
-        const newUrl =
-            window.location.origin +
-            window.location.pathname +
-            (params.toString() ? "?" + params.toString() : "");
-            */
         const newUrl = `${window.location.pathname}?${params.toString()}`;
-        //history.replaceState(null, "", url);
         history.replaceState(null, "", newUrl);
 
-        // Keep old-site notice link in sync
-        const oldLink = document.getElementById('oldSiteLink');
-        if (oldLink) {
-            const oldParams = new URLSearchParams(params);
-            oldLink.href = 'https://srsandbox-old.netlify.app/?' + oldParams.toString();
-        }
 
         coopNameFromBot = false;
     });
@@ -3766,15 +3201,10 @@ contractInputs.forEach(id => {
     el.addEventListener("input", resetContractHeader);
 });
 
-function loadDataFromUrl(dataOverride = null) {
-    let base64Data;
-    if (dataOverride) {
-        base64Data = dataOverride;
-    } else {
-        const params = new URLSearchParams(window.location.search);
-        base64Data = params.get('data');
-        coopNameEncoded = params.get('c');
-    }
+function loadDataFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const base64Data = params.get('data');
+    const coopNameEncoded = params.get('c');
 
     if (coopNameEncoded) {
         try {
@@ -3788,11 +3218,11 @@ function loadDataFromUrl(dataOverride = null) {
         coopNameFromBot = true;
     }
 
-    //updateContractHeader();
 
+    // Each path below runs the sim once, in applyNewRuns()
     if (!base64Data) {
-        generatePlayers();
-        cxpToggleRun();
+        generatePlayers(undefined, { run: false });
+        applyNewRuns();
         return;
     }
 
@@ -3802,9 +3232,8 @@ function loadDataFromUrl(dataOverride = null) {
 
     if (!supportedVersions.includes(ver)) {
         document.getElementById('urlErrorBar').style.display = 'block';
-        generatePlayers();
-        cxpToggleRun();
-        return;
+        generatePlayers(undefined, { run: false });
+        applyNewRuns();
         return;
     }
 
@@ -3816,45 +3245,39 @@ function loadDataFromUrl(dataOverride = null) {
 
     let datap, data2p;
 
-    splitData.forEach((dat, index) => {
-        if (index === 0) {
-            datap = base64ToData(dat);
-        }
-        if (index === splitData.length - 1) {
-            data2p = dat;
-        }
-    });
-
-    // Populate data2 with the version
+    // A link that isn't valid base64 (or doesn't decode) shows the error bar too
     try {
-        populateData2(datap, data2p, ver);
+        splitData.forEach((dat, index) => {
+            if (index === 0) {
+                datap = base64ToData(dat);
+            }
+            if (index === splitData.length - 1) {
+                data2p = dat;
+            }
+        });
+
+        decodeState(datap, data2p, ver);
     } catch (e) {
         document.getElementById('urlErrorBar').style.display = 'block';
         console.error('URL parse error:', e);
-        generatePlayers();
+        generatePlayers(undefined, { run: false });
     }
 
-    // Handle any post-load logic
-    cxpToggleRun();
+    // Handle any post-load logic. A link with an artifact that doesn't exist only fails
+    // here, in the first run, so show the error bar for that too.
+    try {
+        applyNewRuns();
+    } catch (e) {
+        document.getElementById('urlErrorBar').style.display = 'block';
+        console.error('URL parse error:', e);
+    }
 }
 
 // Load data from URL if available
 
 // Load data from URL on page load
-window.onload = loadDataFromUrl();
+loadDataFromUrl();
 
-
-// New code
-function getRandomColor() {
-    const letters = '0123456789ABCDEF';
-    let color = '#';
-    for (let i = 0; i < 6; i++) {
-        color += letters[Math.floor(Math.random() * 16)];
-    }
-    return color;
-}
-
-// Function to add event listeners to all dropdowns in playersContainer
 
 function setColor(element) {
     if (element.value[2] === 'L') {
@@ -3883,9 +3306,9 @@ function setColor(element) {
 
 // Returns the item slot (2,3,4) that currently has a SIAB selected, or null
 function getBoostedSIABSlot(playerIndex) {
+    const player = state.players[playerIndex];
     for (let j = 2; j <= 4; j++) {
-        const el = document.getElementById(`player${playerIndex}_item${j}`);
-        if (el && el.value && el.value.includes('SIAB')) return j;
+        if (slotValue(player, j).includes('SIAB')) return j;
     }
     return null;
 }
@@ -3894,81 +3317,75 @@ function getBoostedSIABSlot(playerIndex) {
 // slot currently holds a SIAB, but if that slot has been set to 'Empty' we fall
 // back to the remembered slot so the pair stays linked across an Empty selection.
 function getLinkedSIABSlot(playerIndex) {
+    const player = state.players[playerIndex];
     const live = getBoostedSIABSlot(playerIndex);
     if (live) {
-        siabSlotMemo[playerIndex] = live;
+        player.siabSlotMemo = live;
         return live;
     }
-    const memo = siabSlotMemo[playerIndex];
+    const memo = player.siabSlotMemo;
     if (memo) {
-        const el = document.getElementById(`player${playerIndex}_item${memo}`);
-        if (el && el.value === EMPTY_ITEM) return memo;
-        delete siabSlotMemo[playerIndex];
+        if (slotValue(player, memo) === EMPTY_ITEM) return memo;
+        player.siabSlotMemo = null;
     }
     return null;
 }
 
 function syncSIAB(playerIndex, source) {
-    if (!siabLinked[playerIndex]) return;
+    const player = state.players[playerIndex];
+    if (!player.siabLinked) return;
     const siabSlot = getLinkedSIABSlot(playerIndex);
-    const ihr = document.getElementById(`player${playerIndex}_item6`);
-    if (!ihr || !siabSlot) return;
-    const boosted = document.getElementById(`player${playerIndex}_item${siabSlot}`);
-    if (!boosted) return;
+    if (!siabSlot) return;
 
-    const from = source === 'boosted' ? boosted : ihr;
-    const to = source === 'boosted' ? ihr : boosted;
+    const fromSlot = source === 'boosted' ? siabSlot : 6;
+    const toSlot = source === 'boosted' ? 6 : siabSlot;
+    const fromValue = slotValue(player, fromSlot);
+    const toOptions = slotList(toSlot);
 
     // 'Empty' propagates as 'Empty'; anything else matches on grade (T4L → T4L SIAB).
-    const match = from.value === EMPTY_ITEM
-        ? Array.from(to.options).findIndex(o => o.value === EMPTY_ITEM)
-        : Array.from(to.options).findIndex(o => o.value.startsWith(from.value.split(' ')[0]) && o.value.includes('SIAB'));
+    const match = fromValue === EMPTY_ITEM
+        ? toOptions.findIndex(o => o.name === EMPTY_ITEM)
+        : toOptions.findIndex(o => o.name.startsWith(fromValue.split(' ')[0]) && o.name.includes('SIAB'));
 
     // No counterpart in the other list (e.g. a T3C SIAB, or '2 Slot') — leave it alone
     // rather than dragging the other slot to an unrelated entry.
     if (match < 0) return;
-    to.selectedIndex = match;
-    setColor(to);
+    setSlot(playerIndex, toSlot, match);
     if (source === 'ihr') updateSIABLinkVisibility(playerIndex);
 }
 
 function updateSIABLinkVisibility(playerIndex) {
     const siabSlot = getLinkedSIABSlot(playerIndex);
-    // Hide all SIAB link button wrappers for this player first
-    for (let j = 2; j <= 4; j++) {
-        const wrap = document.getElementById(`siabLinkWrap${playerIndex}_${j}`);
-        if (wrap) wrap.style.display = 'none';
-    }
-    if (siabSlot) {
-        const wrap = document.getElementById(`siabLinkWrap${playerIndex}_${siabSlot}`);
-        if (wrap) wrap.style.display = '';
-    }
+    // Only the slot holding the SIAB shows its link button
+    state.players[playerIndex].siabVisibleSlot = siabSlot || null;
     // If no SIAB selected (and none remembered), disable syncing
-    if (!siabSlot) siabLinked[playerIndex] = false;
+    if (!siabSlot) state.players[playerIndex].siabLinked = false;
 }
 
 // Handles a change to one of the boosted slots (items 2-4): keeps the SIAB link
 // state, the link button and the IHR SIAB slot in step with the new selection.
-function handleBoostedSlotChange(playerIndex, slot, el) {
-    const isSIAB = el.value.includes('SIAB');
-    const isEmpty = el.value === EMPTY_ITEM;
+function handleBoostedSlotChange(playerIndex, slot) {
+    const player = state.players[playerIndex];
+    const value = slotValue(player, slot);
+    const isSIAB = value.includes('SIAB');
+    const isEmpty = value === EMPTY_ITEM;
 
     if (isSIAB) {
-        siabSlotMemo[playerIndex] = slot;
-    } else if (!isEmpty && siabSlotMemo[playerIndex] === slot) {
+        state.players[playerIndex].siabSlotMemo = slot;
+    } else if (!isEmpty && state.players[playerIndex].siabSlotMemo === slot) {
         // The SIAB slot was given some other artifact — the link no longer applies.
-        delete siabSlotMemo[playerIndex];
+        state.players[playerIndex].siabSlotMemo = null;
     }
 
     // Clearing the SIAB slot to 'Empty' must not silently drop the link: push the
     // Empty through to the IHR SIAB slot and keep the pair linked, so selecting a
     // SIAB again later re-syncs both sides.
-    const clearingLinkedSlot = siabLinked[playerIndex] && isEmpty && siabSlotMemo[playerIndex] === slot;
+    const clearingLinkedSlot = state.players[playerIndex].siabLinked && isEmpty && state.players[playerIndex].siabSlotMemo === slot;
 
     updateSIABLinkVisibility(playerIndex);
 
     if (clearingLinkedSlot) {
-        siabLinked[playerIndex] = true;
+        state.players[playerIndex].siabLinked = true;
         syncSIAB(playerIndex, 'boosted');
         return;
     }
@@ -3978,375 +3395,237 @@ function handleBoostedSlotChange(playerIndex, slot, el) {
     // Only re-enable link if it hasn't been explicitly unlinked by the user.
     // siabLinked is false either because: (a) user clicked unlink, or
     // (b) no SIAB was previously selected (cleared by updateSIABLinkVisibility).
-    // We distinguish by checking if a siabLink button exists and shows 🔓.
-    const anyBtn = document.getElementById(`siabLink${playerIndex}_2`) ||
-        document.getElementById(`siabLink${playerIndex}_3`) ||
-        document.getElementById(`siabLink${playerIndex}_4`);
-    const userUnlinked = anyBtn && anyBtn.textContent === '🔓';
-    if (userUnlinked) return;
+    // We distinguish by the link buttons, which show 🔓 only after an unlink.
+    if (!player.siabButtonLinked) return;
 
-    siabLinked[playerIndex] = true;
-    for (let k = 2; k <= 4; k++) {
-        const b = document.getElementById(`siabLink${playerIndex}_${k}`);
-        if (b) {
-            b.textContent = '🔗';
-            b.title = 'SIAB slots linked — click to unlink';
-            b.style.color = 'var(--amber, #f59e0b)';
-            b.style.background = 'rgba(0,0,0,0.35)';
-        }
-    }
+    player.siabLinked = true;
+    player.siabButtonLinked = true;
     syncSIAB(playerIndex, 'boosted');
 }
 
-function injectSIABLinkButton(playerIndex) {
-    siabLinked[playerIndex] = true;
-
-    // Inject a link button under each of items 2, 3, 4 (any could hold SIAB)
-    for (let j = 2; j <= 4; j++) {
-        const sel = document.getElementById(`player${playerIndex}_item${j}`);
-        if (!sel) continue;
-
-        const btn = document.createElement('button');
-        btn.id = `siabLink${playerIndex}_${j}`;
-        btn.title = 'SIAB slots linked — click to unlink';
-        btn.textContent = '🔗';
-        btn.style.cssText = `
-            position: absolute;
-            top: 2px;
-            left: 2px;
-            font-size: 9px;
-            padding: 0px 3px;
-            cursor: pointer;
-            border-radius: 3px;
-            border: 1px solid rgba(255,255,255,0.2);
-            background: rgba(0,0,0,0.35);
-            color: var(--amber, #f59e0b);
-            width: auto;
-            line-height: 1.4;
-            z-index: 10;
-            pointer-events: all;
-        `;
-
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const playerIndex = playerIndexOf(btn); // current position, not creation index
-            siabLinked[playerIndex] = !siabLinked[playerIndex];
-            // Update all SIAB buttons for this player to reflect state
-            for (let k = 2; k <= 4; k++) {
-                const b = document.getElementById(`siabLink${playerIndex}_${k}`);
-                if (!b) continue;
-                if (siabLinked[playerIndex]) {
-                    b.textContent = '🔗';
-                    b.title = 'SIAB slots linked — click to unlink';
-                    b.style.color = 'var(--amber, #f59e0b)';
-                    b.style.background = 'rgba(0,0,0,0.35)';
-                } else {
-                    b.textContent = '🔓';
-                    b.title = 'SIAB slots unlinked — click to link';
-                    b.style.color = 'var(--text-muted, #888)';
-                    b.style.background = 'rgba(0,0,0,0.35)';
-                }
-            }
-            if (siabLinked[playerIndex]) syncSIAB(playerIndex, 'boosted');
-        });
-
-        // Make the .item div relative so the button can be absolutely positioned over the select
-        const itemParent = sel.closest('.item');
-        if (itemParent) {
-            itemParent.style.position = 'relative';
-            // Wrap button in a hidden div; show/hide via updateSIABLinkVisibility
-            const wrapper = document.createElement('div');
-            wrapper.id = `siabLinkWrap${playerIndex}_${j}`;
-            wrapper.style.cssText = 'display:none; position:absolute; top:0; left:0; z-index:10;';
-            wrapper.appendChild(btn);
-            itemParent.appendChild(wrapper);
-        }
-    }
-
-    // Set initial visibility based on current selection
-    updateSIABLinkVisibility(playerIndex);
+// SIAB link button clicked (any of the player's three)
+function toggleSIABLink(playerIndex) {
+    const player = state.players[playerIndex];
+    player.siabLinked = !player.siabLinked;
+    player.siabButtonLinked = player.siabLinked; // all of the player's SIAB buttons
+    if (player.siabLinked) syncSIAB(playerIndex, 'boosted');
 }
 
-function syncDefl(playerIndex, source) {
-    if (!deflLinked[playerIndex]) return;
-    const defl1 = document.getElementById(`player${playerIndex}_item1`);
-    const defl5 = document.getElementById(`player${playerIndex}_item5`);
-    if (!defl1 || !defl5) return;
+function syncDeflector(playerIndex, source) {
+    const player = state.players[playerIndex];
+    if (!player.deflectorLinked) return;
 
-    // Match by option name, NOT selectedIndex: the two deflector lists are not
-    // index-aligned. itemsIHRDefl carries an extra '2 Slot' entry, so from '3 Slot'
-    // onward the indices are off by one ('Empty' is 9 in one list and 10 in the other).
-    const from = source === 1 ? defl1 : defl5;
-    const to = source === 1 ? defl5 : defl1;
-
-    const match = Array.from(to.options).findIndex(o => o.value === from.value);
+    // Match by option name, NOT index: the two deflector lists are not index-aligned.
+    // itemsIHRDeflector carries an extra '2 Slot' entry, so from '3 Slot' onward the indices
+    // are off by one ('Empty' is 9 in one list and 10 in the other).
+    const toSlot = source === 1 ? 5 : 1;
+    const fromValue = slotValue(player, source);
+    const match = slotList(toSlot).findIndex(o => o.name === fromValue);
     // '2 Slot' has no counterpart in the boosted list — leave the other slot as it is
     // instead of blanking it out or landing on an unrelated entry.
     if (match < 0) return;
-    to.selectedIndex = match;
-    setColor(to);
+    setSlot(playerIndex, toSlot, match);
 }
 
-// Paints the defl link button for a given state.
-function setDeflLinkButtonState(playerIndex, linked) {
-    const btn = document.getElementById(`deflLink${playerIndex}`);
-    if (!btn) return;
-    btn.textContent = linked ? '🔗' : '🔓';
-    btn.title = linked ? 'Defl. slots linked — click to unlink' : 'Defl. slots unlinked — click to link';
-    btn.style.color = linked ? 'var(--amber, #f59e0b)' : 'var(--text-muted, #888)';
-}
-
-// Paints all of a player's SIAB link buttons for a given state.
+// Sets what all of a player's SIAB link buttons show (render() paints them).
 function setSIABLinkButtonState(playerIndex, linked) {
-    for (let k = 2; k <= 4; k++) {
-        const b = document.getElementById(`siabLink${playerIndex}_${k}`);
-        if (!b) continue;
-        b.textContent = linked ? '🔗' : '🔓';
-        b.title = linked ? 'SIAB slots linked — click to unlink' : 'SIAB slots unlinked — click to link';
-        b.style.color = linked ? 'var(--amber, #f59e0b)' : 'var(--text-muted, #888)';
-        b.style.background = 'rgba(0,0,0,0.35)';
-    }
+    state.players[playerIndex].siabButtonLinked = linked;
 }
 
 // Recomputes link state from what is actually selected. Needed after a URL load:
-// the link buttons are injected by generatePlayers() while the selects still hold
-// defaults, so without this a saved link comes back with stale link state. A saved
+// players are created with default link state before the link's artifacts are applied,
+// so without this a saved link comes back with stale link state. A saved
 // URL may hold deliberately mismatched slots (a '2 Slot' IHR defl next to a T4L
 // boosted defl, say), and those must not be silently re-linked and then clobbered
 // the first time the user touches a dropdown.
 function refreshLinkStateFromSelections(playerIndex) {
-    const defl1 = document.getElementById(`player${playerIndex}_item1`);
-    const defl5 = document.getElementById(`player${playerIndex}_item5`);
-    if (defl1 && defl5) {
-        deflLinked[playerIndex] = defl1.value === defl5.value;
-        setDeflLinkButtonState(playerIndex, deflLinked[playerIndex]);
-    }
+    const player = state.players[playerIndex];
+    player.deflectorLinked = slotValue(player, 1) === slotValue(player, 5);
 
     const siabSlot = getBoostedSIABSlot(playerIndex);
-    const ihr = document.getElementById(`player${playerIndex}_item6`);
-    const boosted = siabSlot ? document.getElementById(`player${playerIndex}_item${siabSlot}`) : null;
-    if (boosted && ihr) {
-        siabSlotMemo[playerIndex] = siabSlot;
+    if (siabSlot) {
+        player.siabSlotMemo = siabSlot;
         // Linked only if both sides already agree on grade (e.g. T4E / T4E).
-        siabLinked[playerIndex] = boosted.value.split(' ')[0] === ihr.value.split(' ')[0];
+        player.siabLinked = slotValue(player, siabSlot).split(' ')[0] === slotValue(player, 6).split(' ')[0];
     } else {
-        delete siabSlotMemo[playerIndex];
-        siabLinked[playerIndex] = false;
+        player.siabSlotMemo = null;
+        player.siabLinked = false;
     }
-    setSIABLinkButtonState(playerIndex, siabLinked[playerIndex]);
+    setSIABLinkButtonState(playerIndex, player.siabLinked);
     updateSIABLinkVisibility(playerIndex);
 }
 
-function injectDeflLinkButton(playerIndex) {
-    const sel1 = document.getElementById(`player${playerIndex}_item1`);
-    if (!sel1) return;
-
-    deflLinked[playerIndex] = true;
-
-    const btn = document.createElement('button');
-    btn.id = `deflLink${playerIndex}`;
-    btn.title = 'Defl. slots linked — click to unlink';
-    btn.textContent = '🔗';
-    btn.style.cssText = `
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        font-size: 9px;
-        padding: 0px 3px;
-        cursor: pointer;
-        border-radius: 3px;
-        border: 1px solid rgba(255,255,255,0.2);
-        background: rgba(0,0,0,0.35);
-        color: var(--amber, #f59e0b);
-        width: auto;
-        line-height: 1.4;
-        z-index: 10;
-        pointer-events: all;
-    `;
-
-    btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const playerIndex = playerIndexOf(btn); // current position, not creation index
-        deflLinked[playerIndex] = !deflLinked[playerIndex];
-        if (deflLinked[playerIndex]) {
-            btn.textContent = '🔗';
-            btn.title = 'Defl. slots linked — click to unlink';
-            btn.style.color = 'var(--amber, #f59e0b)';
-            syncDefl(playerIndex, 1);
-        } else {
-            btn.textContent = '🔓';
-            btn.title = 'Defl. slots unlinked — click to link';
-            btn.style.color = 'var(--text-muted, #888)';
-        }
-    });
-
-    // Wrap item1 in a relative-positioned container so the button can overlay it
-    const item1Parent = sel1.closest('.item');
-    if (item1Parent) {
-        item1Parent.style.position = 'relative';
-        item1Parent.appendChild(btn);
-    }
+// Deflector link button clicked
+function toggleDeflectorLink(playerIndex) {
+    const player = state.players[playerIndex];
+    player.deflectorLinked = !player.deflectorLinked;
+    if (player.deflectorLinked) syncDeflector(playerIndex, 1);
 }
 
-// Call the function to add listeners after players generated
-function onPlayersGenerated() {
-    const playersContainer = document.getElementById('playersContainer');
-    const numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-
-    document.getElementById('crtToggle').onchange = () => Run();
-    document.getElementById('tokenToggle').onchange = () => Run();
-    document.getElementById('GGToggle').onchange = () => Run();
-    document.getElementById('earlySwapToggle').onchange = () => Run();
-    document.getElementById('crttime').onchange = () => Run();
-    document.getElementById('mpft').onchange = () => Run();
-    document.getElementById('duration').onchange = () => Run();
-    document.getElementById('durUnit').onchange = () => Run();
-    document.getElementById('targetEggAmount').onchange = () => Run();
-    document.getElementById('eggUnit').onchange = () => Run();
-    document.getElementById('tokenTimer').onchange = () => Run();
-    document.getElementById('modifiers').onchange = () => Run();
-    document.getElementById('mod-name').onchange = () => Run();
+// Each contract setting re-runs the sim when it changes (the coop-size box resizes the
+// coop; New Runs also shows/hides the Old Runs-only rows)
+function wireContractSettings() {
+    document.getElementById('crtToggle').onchange = () => updateResults();
+    document.getElementById('tokenToggle').onchange = () => updateResults();
+    document.getElementById('GGToggle').onchange = () => updateResults();
+    document.getElementById('earlySwapToggle').onchange = () => updateResults();
+    document.getElementById('crttime').onchange = () => updateResults();
+    document.getElementById('mpft').onchange = () => updateResults();
+    document.getElementById('duration').onchange = () => updateResults();
+    document.getElementById('durUnit').onchange = () => updateResults();
+    document.getElementById('targetEggAmount').onchange = () => updateResults();
+    document.getElementById('eggUnit').onchange = () => updateResults();
+    document.getElementById('tokenTimer').onchange = () => updateResults();
+    document.getElementById('modifiers').onchange = () => updateResults();
+    document.getElementById('mod-name').onchange = () => updateResults();
     document.getElementById('numPlayers').onchange = () => generatePlayers();
-    document.getElementById('btvTarget').onchange = () => Run();
-    document.getElementById('cxpToggle').onchange = () => cxpToggleRun(numPlayers);
-    document.getElementById('QPlayerInput').input = () => QPInRun();
+    document.getElementById('btvTarget').onchange = () => updateResults();
+    document.getElementById('cxpToggle').onchange = () => applyNewRuns();
+}
+wireContractSettings();
 
+// ─── PLAYER ROW EVENTS ────────────────────────────────────────────────────
+// One listener per event type on #playersContainer. Each finds the player the event
+// came from through its row's data-player-id, writes the change to the list, and
+// redraws and re-runs as needed.
+const playersContainerEl = document.getElementById('playersContainer');
 
-
-    for (let i = 0; i < numPlayers; i++) {
-        const alreadyWired = document.getElementById(`player${i}_item1`)?.dataset.listenersAdded;
-
-        for (let j = 1; j <= 4; j++) {
-            const selectElement = document.getElementById(`player${i}_item${j}`);
-            selectElement.style.borderRadius = '5px';
-            selectElement.style.width = '130px';
-            selectElement.style.textAlign = 'center';
-            selectElement.style.alignSelf = 'center';
-            if (!alreadyWired) {
-                selectElement.addEventListener('change', function () {
-                    setColor(this);
-                    const p = playerIndexOf(this); // current position, not creation index
-                    if (j === 1) syncDefl(p, 1);
-                    // Any boosted slot change may affect SIAB link state/visibility
-                    if (j >= 2 && j <= 4) handleBoostedSlotChange(p, j, this);
-                    Run();
-                });
-            }
-        }
-        for (let j = 5; j <= 8; j++) {
-            const selectElement = document.getElementById(`player${i}_item${j}`);
-            selectElement.style.borderRadius = '5px';
-            selectElement.style.width = '130px';
-            selectElement.style.textAlign = 'center';
-            selectElement.style.alignSelf = 'center';
-            if (!alreadyWired) {
-                selectElement.addEventListener('change', function () {
-                    setColor(this);
-                    const p = playerIndexOf(this); // current position, not creation index
-                    if (j === 5) syncDefl(p, 5);
-                    if (j === 6) syncSIAB(p, 'ihr');
-                    Run();
-                });
-            }
-        }
-
-        // Mark this player's listeners as wired
-        if (!alreadyWired && document.getElementById(`player${i}_item1`)) {
-            document.getElementById(`player${i}_item1`).dataset.listenersAdded = '1';
-        }
-
-        // Tab from playerName → next playerName in DOM order
-        // Tab from playerTE  → next playerTE  in DOM order
-        // Tab from playerTokens → next playerTokens in DOM order
-        // Uses DOM traversal so it still works correctly after players are reordered
-        const nameEl = document.getElementById(`playerName${i}`);
-        const teEl = document.getElementById(`playerTE${i}`);
-        const tokenEl = document.getElementById(`playerTokens${i}`);
-
-        function nextInputByClass(currentEl, idPrefix) {
-            const all = Array.from(document.querySelectorAll(`[id^="${idPrefix}"]`));
-            const idx = all.indexOf(currentEl);
-            return idx >= 0 && idx + 1 < all.length ? all[idx + 1] : null;
-        }
-
-        function showTabTip(anchorEl) {
-            if (document.getElementById('tabTip')) return; // already showing
-            const tip = document.createElement('div');
-            tip.id = 'tabTip';
-            tip.textContent = 'Tip: press Tab to jump to the next name, tokens or TE input';
-            tip.style.cssText = `
-                position: absolute;
-                background: var(--surface);
-                color: var(--text-secondary);
-                border: 1px solid var(--amber);
-                border-radius: 6px;
-                padding: 6px 12px;
-                font-size: 12px;
-                font-family: 'DM Sans', sans-serif;
-                box-shadow: 0 4px 16px rgba(0,0,0,0.4);
-                z-index: 1000;
-                pointer-events: none;
-                white-space: nowrap;
-                opacity: 0;
-                transition: opacity 0.2s ease;
-            `;
-            document.body.appendChild(tip);
-
-            // Position below the input
-            const rect = anchorEl.getBoundingClientRect();
-            const scrollY = window.scrollY || document.documentElement.scrollTop;
-            const scrollX = window.scrollX || document.documentElement.scrollLeft;
-            tip.style.top = (rect.bottom + scrollY + 6) + 'px';
-            tip.style.left = (rect.left + scrollX) + 'px';
-
-            requestAnimationFrame(() => { tip.style.opacity = '1'; });
-
-            function dismiss() {
-                tip.style.opacity = '0';
-                setTimeout(() => tip.remove(), 250);
-            }
-
-            const autoHide = setTimeout(dismiss, 6000);
-
-            anchorEl.addEventListener('blur', () => {
-                clearTimeout(autoHide);
-                dismiss();
-            }, { once: true });
-        }
-
-        function addTabJump(el, idPrefix) {
-            if (!el) return;
-            el.addEventListener('keydown', function (e) {
-                if (e.key === 'Tab' && !e.shiftKey) {
-                    const next = nextInputByClass(this, idPrefix);
-                    if (next) { e.preventDefault(); next.focus(); next.select(); }
-                }
-            });
-            el.addEventListener('focus', function () {
-                const numPlayers = parseInt(document.getElementById('numPlayers').value, 10);
-                if (numPlayers > 1 && !window._tabTipShown) {
-                    window._tabTipShown = true;
-                    showTabTip(this);
-                }
-            }, { once: true });
-        }
-
-        addTabJump(nameEl, 'playerName');
-        addTabJump(teEl, 'playerTE');
-        addTabJump(tokenEl, 'playerTokens');
-
-        // Inject the defl link button under item1 (guard against double-injection)
-        if (!document.getElementById(`deflLink${i}`)) injectDeflLinkButton(i);
-        // Inject SIAB link buttons under items 2–4 (shown only when SIAB selected)
-        if (!document.getElementById(`siabLink${i}_2`)) injectSIABLinkButton(i);
-    }
-
+function rowPosition(el) {
+    const row = el.closest('.player');
+    if (!row || row.parentNode !== playersContainerEl) return -1;
+    const id = +row.dataset.playerId;
+    return state.players.findIndex(p => p.id === id);
 }
 
-function cxpToggleRun() {
-    cxpVal = document.getElementById('cxpToggle').checked;
-    if (cxpVal) {
+playersContainerEl.addEventListener('click', e => {
+    const ctl = e.target.closest('[data-action]');
+    if (!ctl || !playersContainerEl.contains(ctl)) return;
+    const p = rowPosition(ctl);
+    if (p < 0) return;
+    switch (ctl.dataset.action) {
+        case 'up': movePlayerUp(p); break;
+        case 'down': movePlayerDown(p); break;
+        // Linking can change the other slot, so re-run the sim
+        case 'defl-link':
+            e.preventDefault();
+            e.stopPropagation();
+            toggleDeflectorLink(p);
+            updateResults();
+            break;
+        case 'siab-link':
+            e.preventDefault();
+            toggleSIABLink(p);
+            updateResults();
+            break;
+    }
+});
+
+playersContainerEl.addEventListener('change', e => {
+    const el = e.target;
+    const p = rowPosition(el);
+    if (p < 0) return;
+    if (el.dataset.action === 'quick-move') {
+        movePlayerQuick(p);
+        return;
+    }
+    const slot = /^item([1-8])$/.exec(el.dataset.field || '');
+    if (el.tagName === 'SELECT' && slot) {
+        const j = +slot[1];
+        state.players[p].items[j - 1] = el.selectedIndex;
+        if (j === 1) syncDeflector(p, 1);
+        // Any boosted slot change may affect SIAB link state/visibility
+        if (j >= 2 && j <= 4) handleBoostedSlotChange(p, j);
+        if (j === 5) syncDeflector(p, 5);
+        if (j === 6) syncSIAB(p, 'ihr');
+        updateResults();
+        return;
+    }
+    // Name, tokens, TE and the four checkboxes
+    if (el.closest('.player-info')) {
+        const field = el.dataset.field;
+        if (field) state.players[p][field] = CHECK_FIELDS.has(field) ? el.checked : el.value;
+        updateResults();
+    }
+});
+
+// Tab from a Name / Tokens / #TE box jumps to the same box in the next row (rows are in
+// boost order). From the last row, Tab moves on normally.
+const TAB_JUMP_FIELDS = ['name', 'te', 'tokens'];
+function tabJumpPrefix(el) {
+    return el.tagName === 'INPUT' && TAB_JUMP_FIELDS.includes(el.dataset.field) ? el.dataset.field : undefined;
+}
+
+function nextInputByClass(currentEl, field) {
+    const all = Array.from(playersContainerEl.querySelectorAll(`[data-field="${field}"]`));
+    const idx = all.indexOf(currentEl);
+    return idx >= 0 && idx + 1 < all.length ? all[idx + 1] : null;
+}
+
+function showTabTip(anchorEl) {
+    if (document.getElementById('tabTip')) return; // already showing
+    const tip = document.createElement('div');
+    tip.id = 'tabTip';
+    tip.textContent = 'Tip: press Tab to jump to the next name, tokens or TE input';
+    tip.style.cssText = `
+        position: absolute;
+        background: var(--surface);
+        color: var(--text-secondary);
+        border: 1px solid var(--amber);
+        border-radius: 6px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-family: 'DM Sans', sans-serif;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+        z-index: 1000;
+        pointer-events: none;
+        white-space: nowrap;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+    `;
+    document.body.appendChild(tip);
+
+    // Position below the input
+    const rect = anchorEl.getBoundingClientRect();
+    const scrollY = window.scrollY || document.documentElement.scrollTop;
+    const scrollX = window.scrollX || document.documentElement.scrollLeft;
+    tip.style.top = (rect.bottom + scrollY + 6) + 'px';
+    tip.style.left = (rect.left + scrollX) + 'px';
+
+    requestAnimationFrame(() => { tip.style.opacity = '1'; });
+
+    function dismiss() {
+        tip.style.opacity = '0';
+        setTimeout(() => tip.remove(), 250);
+    }
+
+    const autoHide = setTimeout(dismiss, 6000);
+
+    anchorEl.addEventListener('blur', () => {
+        clearTimeout(autoHide);
+        dismiss();
+    }, { once: true });
+}
+
+playersContainerEl.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.shiftKey) return;
+    const prefix = tabJumpPrefix(e.target);
+    if (!prefix) return;
+    const next = nextInputByClass(e.target, prefix);
+    if (next) { e.preventDefault(); next.focus(); next.select(); }
+});
+
+// First focus on a name / tokens / TE box in a coop of 2+ shows the Tab tip once
+playersContainerEl.addEventListener('focusin', e => {
+    if (!tabJumpPrefix(e.target)) return;
+    if (state.players.length > 1 && !window._tabTipShown) {
+        window._tabTipShown = true;
+        showTabTip(e.target);
+    }
+});
+
+function applyNewRuns() {
+    const newRuns = state.settings.newRuns;
+    if (newRuns) {
         document.getElementById('tokenToggle').closest(".controls").classList.add("hidden");
         document.getElementById('tokenToggleLabel').closest(".controls").classList.add("hidden");
         document.getElementById('crtToggle').closest(".controls").classList.add("hidden");
@@ -4358,25 +3637,22 @@ function cxpToggleRun() {
         document.getElementById('crtToggleLbl').closest(".controls").classList.remove("hidden");
     }
 
-    for (let i = 0; i < numPlayers; i++) {
-        document.getElementById(`Sink${i}`).hidden = cxpVal;
-        document.getElementById(`SinkLabel${i}`).hidden = cxpVal;
-    }
-
-    Run();
+    updateResults(); // render() shows/hides every row's Sink? for newRuns
 }
 
-function QPInRun() {
+function applyQuickDeflectorInput() {
+    let artiNumbers;
     const artiArray = document.getElementById("QPlayerInput").value.trim();
     artiNumbers = artiArray;
     artiNumbers = artiArray.split(/\s+/).filter(n => n !== '').map(Number)
-    if (document.getElementById('numPlayers').value !== artiNumbers.reduce((acc, curr) => acc + curr, 0)) {
-        document.getElementById('numPlayers').value = artiNumbers.reduce((acc, curr) => acc + curr, 0);
+    const coopSize = artiNumbers.reduce((acc, curr) => acc + curr, 0);
+    if (state.players.length !== coopSize) {
+        document.getElementById('numPlayers').value = coopSize;
         resetContractHeader();
     }
 
-    generatePlayers();
-    generatePlayers(artiArray);
+    generatePlayers(undefined, { run: false }); // rows for the new coop size
+    generatePlayers(artiArray);                   // then the deflectors, and one run
 }
 
 // ─── QUICK SIAB INPUT ─────────────────────────────────────────────────────
@@ -4385,44 +3661,37 @@ function QPInRun() {
 // (Metronome, Compass or Gusset).
 // The input describes the whole boosted-set SIAB layout: any boosted SIAB not covered
 // by it (a later player, or a different slot from a previous run) is reverted.
-const QSIAB_NAMES = ['T4L SIAB', 'T4E SIAB', 'T4R SIAB'];
+const QUICK_SIAB_NAMES = ['T4L SIAB', 'T4E SIAB', 'T4R SIAB'];
 
 // Puts a boosted slot (2-4) back to what it would hold without the SIAB.
 function revertBoostedSlot(playerIndex, slot, artiQual) {
-    const el = document.getElementById(`player${playerIndex}_item${slot}`);
-    if (!el) return;
+    const player = state.players[playerIndex];
+    if (!player) return;
     // If the IHR SIAB was linked to this one, it was synced to its quality —
     // put it back to the default too, so no stale quality is left behind.
-    const wasLinked = siabLinked[playerIndex] && getLinkedSIABSlot(playerIndex) === slot;
-    el.selectedIndex = artiQualArray[artiQual][slot - 1];
-    setColor(el);
-    handleBoostedSlotChange(playerIndex, slot, el);
-    const ihrSiab = document.getElementById(`player${playerIndex}_item6`);
-    if (wasLinked && ihrSiab) {
-        ihrSiab.selectedIndex = artiQualArray[artiQual][5];
-        setColor(ihrSiab);
-    }
+    const wasLinked = player.siabLinked && getLinkedSIABSlot(playerIndex) === slot;
+    setSlot(playerIndex, slot, artiQualArray[artiQual][slot - 1]);
+    handleBoostedSlotChange(playerIndex, slot);
+    if (wasLinked) setSlot(playerIndex, 6, artiQualArray[artiQual][5]);
 }
 
 function setBoostedSIAB(playerIndex, slot, siabName) {
-    const el = document.getElementById(`player${playerIndex}_item${slot}`);
-    if (!el) return;
-    const idx = Array.from(el.options).findIndex(o => o.value === siabName);
+    if (!state.players[playerIndex]) return;
+    const idx = slotList(slot).findIndex(o => o.name === siabName);
     if (idx < 0) return;
-    el.selectedIndex = idx;
-    setColor(el);
+    setSlot(playerIndex, slot, idx);
     // Same path as a manual pick: keeps the IHR SIAB slot linked/synced
-    handleBoostedSlotChange(playerIndex, slot, el);
+    handleBoostedSlotChange(playerIndex, slot);
 }
 
-function QSIABRun() {
+function applyQuickSIABInput() {
     const raw = document.getElementById('QSIABInput').value.trim();
     const warn = document.getElementById('QSIABErrorMsg');
     if (raw === '') { warn.style.display = 'none'; return; }
 
     const counts = raw.split(/\s+/).filter(n => n !== '').map(Number).slice(0, 3);
     const slot = parseInt(document.getElementById('QSIABSlot').value, 10);
-    const n = parseInt(document.getElementById('numPlayers').value, 10);
+    const n = state.players.length;
     const artiQual = document.getElementById('artiQual').selectedIndex;
 
     // One quality per player, best first
@@ -4441,15 +3710,279 @@ function QSIABRun() {
         // Clear boosted SIABs left over from earlier (other slots, or players past N).
         // Revert before setting so the SIAB link state moves cleanly between slots.
         for (let j = 2; j <= 4; j++) {
-            const el = document.getElementById(`player${i}_item${j}`);
-            if (!el || !el.value.includes('SIAB')) continue;
+            if (!state.players[i] || !slotValue(state.players[i], j).includes('SIAB')) continue;
             if (getsSIAB && j === slot) continue;
             revertBoostedSlot(i, j, artiQual);
         }
-        if (getsSIAB) setBoostedSIAB(i, slot, QSIAB_NAMES[qualities[i]]);
+        if (getsSIAB) setBoostedSIAB(i, slot, QUICK_SIAB_NAMES[qualities[i]]);
     }
 
-    Run();
+    updateResults();
+}
+
+// ─── PASTE PLAYER LIST ───────────────────────────────────────────────────────
+// Reads a player list as it is usually written in Discord, one player per line, and
+// fills in the players. Each line is: an optional list number ("1." / "1)"), the name,
+// and in any order:
+//   a number up to 12        tokens ("staabmia 5"; "4+" counts as 4)
+//   a number of 13 or more   #TE ("staabmia 114 :epic:")
+//   0 next to a token count  0 #TE ("newbie 0 6" = 0 TE, 6 tokens; a 0 on its own is tokens)
+//   one 4-letter code        boosted set rarities: deflector, metronome, compass, gusset
+//                            ("CCRE" = T4C defl., T4C metro, T4R compass, T4E gusset)
+//   two 4-letter codes       IHR set (deflector, SIAB, monocle, chalice), then boosted set
+//   :emoji:                  :legendary…: / :epic…: / :rare…: / :common…: = deflector T4L/E/R/C,
+//                            :…scrub…: or :react_no: = 3 Slot instead of a deflector,
+//                            :…siab…: (:siabT4L:, :LegSIAB:, :EpicSIAB:) = that SIAB in place
+//                            of the gusset (T4L when no grade is given);
+//                            any other :emoji: is ignored (and the reader is told so)
+// The name is one run of words (before or after the numbers and codes, not split by them);
+// a name with a number in it goes in quotes ("staabmia 3"), or its number is read as tokens
+// or #TE. Separators between the parts ("Ren — 4", "Ren | 4", "Ren: 4") are skipped (a
+// hyphen inside a word, as in Jean-Luc, is kept). '@' and ordinary emoji (🪑 🦋 🏴‍☠️) are ignored. Anything a line doesn't give is
+// left as it is on the page (new rows get Generated Player TE and the artifact quality
+// preset). If any line can't be read, nothing is changed and the problems are listed.
+
+const PASTE_RARITIES = 'LERC';
+const PASTE_MAX_TOKENS = 12;   // a number up to this is tokens; above it, #TE
+const BOOSTED_SET_NAMES = ['Defl.', 'Metro', 'Compass', 'Gusset'];   // slots 1-4
+const IHR_SET_NAMES = ['Defl.', 'SIAB', 'Monocle', 'Chalice'];        // slots 5-8
+const DEFLECTOR_WORDS = { legendary: 'L', epic: 'E', rare: 'R', common: 'C' };
+// Rarity words in a SIAB emoji (:LegSIAB:); first match wins, so 'leg' covers 'legendary'
+const SIAB_RARITY_WORDS = { leg: 'L', epic: 'E', rare: 'R', common: 'C' };
+
+// Dropdown index of `name` in slot j's list, or -1
+const slotIndexOf = (j, name) => slotList(j).findIndex(o => o.name === name);
+
+// What a Discord emoji (:name:) says about the player: { deflector }, { gussetSIAB },
+// { problem }, or {} when the parser doesn't know it
+function readPasteEmoji(emoji) {
+    const lower = emoji.toLowerCase();
+    if (lower.includes('scrub') || lower === 'react_no') return { deflector: '3 Slot' };
+    if (lower.includes('siab') || lower.startsWith('sia')) {
+        // :siabT4L:, :siat4l:, :LegSIAB:, :EpicSIAB: … The grade is "T4L"-style text, or a
+        // rarity word; none given: T4L
+        const grade = lower.replace('siab', ' ').match(/t?([1-4])([lerc])\b|t?([1-4])([lerc])$/);
+        const word = Object.entries(SIAB_RARITY_WORDS).find(([w]) => lower.includes(w));
+        const siabName = grade ? `T${grade[1] || grade[3]}${(grade[2] || grade[4]).toUpperCase()} SIAB`
+            : word ? `T4${word[1]} SIAB` : 'T4L SIAB';
+        if (slotIndexOf(4, siabName) < 0) return { problem: `there is no ${siabName} for the gusset slot` };
+        return { gussetSIAB: siabName };
+    }
+    for (const [word, rarity] of Object.entries(DEFLECTOR_WORDS)) {
+        if (lower.includes(word)) return { deflector: `T4${rarity} Defl.` };
+    }
+    return {};
+}
+
+// A rarity code ("CCRE") as dropdown indices for slots first..first+3, or a problem
+function readSetCode(code, names, firstSlot) {
+    const indices = [];
+    for (let k = 0; k < 4; k++) {
+        const itemName = `T4${code[k]} ${names[k]}`;
+        const idx = slotIndexOf(firstSlot + k, itemName);
+        if (idx < 0) return { problem: `"${code}" asks for a ${itemName}, which doesn't exist` };
+        indices.push(idx);
+    }
+    return { indices };
+}
+
+// One line → { name, tokens, te, boostedCode, boosted, ihrCode, ihr, deflector,
+// gussetSIAB, ignoredEmojis } or { problem }
+function readPasteLine(line) {
+    let text = line
+        .replace(/^\s*(?:\d+\s*[.)\]:-]|[-*•>])\s*/, '')       // list number or bullet
+        .replace(/\*\*|__|~~|`|\|\|/g, '')                       // Discord formatting
+        .replace(/\d\ufe0f?\u20e3/g, '');                       // keycap emoji (1️⃣)
+
+    // A quoted name ("…" or “…”) is taken as it is, numbers and all
+    let quotedName = null;
+    text = text.replace(/["“”]([^"“”]*)["“”]/, (m, inner) => { quotedName = inner; return ' '; });
+    if (/["“”]/.test(text)) return { problem: 'a quote (") without its closing quote' };
+
+    const emojis = [];
+    const stripEmoji = t => t
+        .replace(/<a?:([\w~-]+):\d+>|:([\w~+-]+):/g, (m, raw, plain) => { emojis.push(raw || plain); return ' '; })
+        .replace(/[@\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\ufe0f]/gu, ' ');
+    text = stripEmoji(text).replace(/[—–]/g, ' ');   // em/en dashes only ever separate parts
+
+    const entry = { name: '', tokens: null, te: null, boostedCode: null, boosted: null, ihrCode: null, ihr: null,
+        deflector: null, gussetSIAB: null, ignoredEmojis: [] };
+    const codes = [];
+    const small = [], large = [];   // numbers up to PASTE_MAX_TOKENS, and above it
+    const nameRuns = [];            // runs of name words, split by numbers and codes
+    let inName = false;
+    const words = text.split(/\s+/)
+        .filter(w => !/^[-|/·•,;:]+$/.test(w))   // separators standing on their own
+        .map(w => w.replace(/[,;:|]+$/, ''))      // and stuck to the end of a word
+        .filter(Boolean)
+        .map(w => /^\d+\+$/.test(w) ? w.slice(0, -1) : w);   // "4+" tokens: 4
+    for (const word of words) {
+        const isNumber = /^\d+$/.test(word);
+        const isCode = !isNumber && new RegExp(`^[${PASTE_RARITIES}]{4}$`).test(word);
+        if (isNumber) (+word <= PASTE_MAX_TOKENS ? small : large).push(+word);
+        else if (isCode) codes.push(word);
+        else if (inName) nameRuns[nameRuns.length - 1].push(word);
+        else nameRuns.push([word]);
+        inName = !isNumber && !isCode;
+    }
+    const nameWords = nameRuns.flat();
+    const quoteHint = '; a name with a number in it goes in quotes';
+    if (large.length > 1) return { problem: `two #TE (${large.join(' and ')})${quoteHint}` };
+    if (large[0] > 999) return { problem: `#TE ${large[0]} is more than 999` };
+    // Two small numbers are only readable as 0 TE plus a token count ("newbie 0 6")
+    if (small.length === 2 && large.length === 0 && small.includes(0)) {
+        const zero = small.indexOf(0);
+        large.push(0);
+        small.splice(zero, 1);
+    }
+    if (small.length > 1) return { problem: `two token counts (${small.join(' and ')})${quoteHint}` };
+    if (small.length) entry.tokens = String(small[0]);
+    if (large.length) entry.te = String(large[0]);
+    if (quotedName !== null) {
+        if (nameWords.length) return { problem: `words outside the quoted name (${nameWords.join(' ')})` };
+        entry.name = stripEmoji(quotedName).replace(/\s+/g, ' ').trim();
+    } else {
+        if (nameRuns.length > 1) {
+            const [name, ...rest] = nameRuns.map(run => run.join(' '));
+            return { problem: `"${rest.join('", "')}" is separate from the name "${name}"; a name goes in one piece (in quotes if it has a number in it)` };
+        }
+        entry.name = nameWords.join(' ');
+    }
+    if (!entry.name) return { problem: 'no name' };
+    if (codes.length > 2) return { problem: `more than two artifact codes (${codes.join(' ')})` };
+
+    // One code: the boosted set. Two: the IHR set, then the boosted set.
+    entry.boostedCode = codes[codes.length - 1] || null;
+    if (entry.boostedCode) {
+        const read = readSetCode(entry.boostedCode, BOOSTED_SET_NAMES, 1);
+        if (read.problem) return read;
+        entry.boosted = read.indices;
+    }
+    if (codes.length === 2) {
+        entry.ihrCode = codes[0];
+        const read = readSetCode(entry.ihrCode, IHR_SET_NAMES, 5);
+        if (read.problem) return read;
+        entry.ihr = read.indices;
+    }
+
+    for (const emoji of emojis) {
+        const meaning = readPasteEmoji(emoji);
+        if (meaning.problem) return meaning;
+        if (meaning.deflector) {
+            if (entry.deflector && entry.deflector !== meaning.deflector)
+                return { problem: `two different deflectors (${entry.deflector}, ${meaning.deflector})` };
+            if (entry.boosted && slotList(1)[entry.boosted[0]].name !== meaning.deflector)
+                return { problem: `"${entry.boostedCode}" gives a ${slotList(1)[entry.boosted[0]].name}, but :${emoji}: says ${meaning.deflector}` };
+            entry.deflector = meaning.deflector;
+        } else if (meaning.gussetSIAB) {
+            entry.gussetSIAB = meaning.gussetSIAB;
+        } else {
+            entry.ignoredEmojis.push(emoji);
+        }
+    }
+    return entry;
+}
+
+// The whole list → { lines, entries, problems, ignoredEmojis }. lines holds each line's
+// reading ({ text, entry } / { text, problem } / { text, skipped }) for the preview.
+// When some lines are numbered, lines without a number (a heading, a note) are skipped.
+function parsePlayerList(text) {
+    const raw = text.split(/\r?\n/).map(l => l.trim()).filter(l => l !== '');
+    const numbered = l => /^\d+\s*[.)\]:-]/.test(l);
+    const anyNumbered = raw.some(numbered);
+    const lines = raw.map(l => {
+        if (anyNumbered && !numbered(l)) return { text: l, skipped: true };
+        const read = readPasteLine(l);
+        return read.problem ? { text: l, problem: read.problem } : { text: l, entry: read };
+    });
+    const entries = lines.filter(l => l.entry).map(l => l.entry);
+    const problems = lines.filter(l => l.problem).map(l => ({ line: l.text, problem: l.problem }));
+    if (entries.length + problems.length === 0) problems.push({ line: '', problem: 'no players found' });
+    if (entries.length > 70) problems.push({ line: '', problem: `${entries.length} players; the most is 70` });
+    const ignoredEmojis = [...new Set(entries.flatMap(e => e.ignoredEmojis))];
+    return { lines, entries, problems, ignoredEmojis };
+}
+
+// One player's reading in a few words: "5 tokens · 114 TE · boosted LLLL"
+function describePasteEntry(e) {
+    const parts = [];
+    if (e.tokens !== null) parts.push(`${e.tokens} token${e.tokens === '1' ? '' : 's'}`);
+    if (e.te !== null) parts.push(`${e.te} TE`);
+    if (e.ihrCode) parts.push(`IHR ${e.ihrCode}`);
+    if (e.boostedCode) parts.push(`boosted ${e.boostedCode}`);
+    if (e.deflector) parts.push(e.deflector === '3 Slot' ? '3 Slot for defl.' : e.deflector);
+    if (e.gussetSIAB) parts.push(`${e.gussetSIAB} for gusset`);
+    if (e.ignoredEmojis.length) parts.push('ignored ' + e.ignoredEmojis.map(x => `:${x}:`).join(' '));
+    return parts.join(' · ');
+}
+
+const ignoredEmojiNote = emojis =>
+    `Ignored ${emojis.map(x => `:${escapeHTML(x)}:`).join(' ')} (not known to the parser). Contact staabmia on Discord if you'd like ${emojis.length === 1 ? 'it' : 'them'} added.`;
+
+// The "read as" box beside the list: what each line will fill in, as you type. Its lines
+// line up with the list's. While the list is empty it shows how the example (the list's
+// grey placeholder) is read, greyed out the same way.
+function previewPastedPlayerList() {
+    const box = document.getElementById('pastePlayerList');
+    const preview = document.getElementById('pastePlayerPreview');
+    const isExample = box.value.trim() === '';
+    preview.classList.toggle('paste-preview--example', isExample);
+    const { lines, entries, ignoredEmojis } = parsePlayerList(isExample ? box.placeholder : box.value);
+    let n = 0;
+    preview.innerHTML = lines.map(l => {
+        // A line without a list number (a heading or note) isn't a player. The example's
+        // heading line is where the box's own heading goes.
+        if (l.skipped) return `<div class="paste-read paste-read--skip">${isExample ? 'Parsed list:' : 'not a player: ' + escapeHTML(l.text)}</div>`;
+        if (l.problem) return `<div class="paste-read paste-read--error">⚠ ${escapeHTML(l.text)}: ${escapeHTML(l.problem)}</div>`;
+        const detail = describePasteEntry(l.entry);
+        return `<div class="paste-read">${++n}. <b>${escapeHTML(l.entry.name)}</b>${detail ? ' · ' + escapeHTML(detail) : ''}</div>`;
+    }).join('') + (entries.length ? `<div class="paste-read paste-read--total">${entries.length} player${entries.length === 1 ? '' : 's'}; anything not listed stays as on the page</div>` : '')
+        + (ignoredEmojis.length ? `<div class="paste-read paste-read--skip">${ignoredEmojiNote(ignoredEmojis)}</div>` : '');
+}
+
+// "Fill Players" button: applies the pasted list, or lists what couldn't be read
+function applyPastedPlayerList() {
+    const text = document.getElementById('pastePlayerList').value;
+    const msg = document.getElementById('pastePlayerListMsg');
+    const { lines, entries, problems, ignoredEmojis } = parsePlayerList(text);
+    const say = (html, ok) => { msg.innerHTML = html; msg.className = 'paste-msg ' + (ok ? 'paste-msg--ok' : 'paste-msg--error'); };
+
+    if (problems.length) {
+        say('⚠ Nothing was changed. Couldn\'t read:<ul>' + problems.map(p =>
+            '<li>' + (p.line ? '<q>' + escapeHTML(p.line) + '</q>: ' : '') + escapeHTML(p.problem) + '</li>').join('') + '</ul>', false);
+        return;
+    }
+
+    // Coop size first (new rows get the usual defaults), then each player's details
+    if (state.players.length !== entries.length) {
+        document.getElementById('numPlayers').value = entries.length;
+        resetContractHeader();
+        generatePlayers(undefined, { run: false });
+    }
+    entries.forEach((e, i) => {
+        setPlayerField(i, 'name', e.name);
+        if (e.tokens !== null) setPlayerField(i, 'tokens', e.tokens);
+        if (e.te !== null) setPlayerField(i, 'te', e.te);
+        if (e.ihr) e.ihr.forEach((idx, k) => setSlot(i, 5 + k, idx));
+        if (e.boosted) {
+            setSlot(i, 1, e.boosted[0]);
+            for (let j = 2; j <= 4; j++) {
+                setSlot(i, j, e.boosted[j - 1]);
+                handleBoostedSlotChange(i, j);
+            }
+        }
+        if (e.deflector) setSlot(i, 1, slotIndexOf(1, e.deflector));
+        // A linked IHR deflector follows the boosted one, unless the IHR set was given
+        if ((e.boosted || e.deflector) && !e.ihr) syncDeflector(i, 1);
+        if (e.gussetSIAB) setBoostedSIAB(i, 4, e.gussetSIAB);
+        if (e.ihr) refreshLinkStateFromSelections(i);
+    });
+    updateResults();
+
+    const skipped = lines.filter(l => l.skipped).map(l => '<q>' + escapeHTML(l.text) + '</q>');
+    say(`✓ Filled ${entries.length} player${entries.length === 1 ? '' : 's'}.`
+        + (skipped.length ? ' Not read as players (no list number): ' + skipped.join(', ') + '.' : '')
+        + (ignoredEmojis.length ? ' ' + ignoredEmojiNote(ignoredEmojis) : ''), true);
 }
 
 // ─── SORT PLAYERS ─────────────────────────────────────────────────────────
@@ -4461,67 +3994,51 @@ function getPlayerSortKeys(mode, n) {
     let primary = () => 0;
     if (mode === 'delivery') {
         // Fresh sim of the current setup, so the rates match the results table
-        const simConfig = buildSimConfigFromUI();
+        const simConfig = buildSimConfig(state);
         simConfig.skipUrlUpdate = true;
-        const players = buildPlayersFromUI(simConfig);
-        RunSimulation(players, simConfig);
+        const players = buildPlayersFromState(state, simConfig);
+        runSimulation(players, simConfig);
         // Compare at the precision the table shows, so rates that display alike tie
         primary = i => Math.round(players[i].rates.deliveryRate / 1e9);
     } else if (mode === 'defl') {
         primary = i => {
-            const name = document.getElementById(`player${i}_item1`).value;
+            const name = slotValue(state.players[i], 1);
             return itemLists[1].find(a => a.name === name)?.deflectorPercent ?? 0;
         };
     }
-    const hasBoostedSIAB = i => [1, 2, 3, 4].some(j =>
-        document.getElementById(`player${i}_item${j}`).value.includes('SIAB'));
+    const hasBoostedSIAB = i => [1, 2, 3, 4].some(j => slotValue(state.players[i], j).includes('SIAB'));
     return Array.from({ length: n }, (_, i) => ({
         i,
         siab: hasBoostedSIAB(i) ? 1 : 0,
         primary: primary(i),
-        te: parseFloat(document.getElementById(`playerTE${i}`).value) || 0
+        te: parseFloat(state.players[i].te) || 0
     }));
 }
 
 function sortPlayers() {
-    const n = document.getElementById('playersContainer').children.length;
+    const n = state.players.length;
     if (n < 2) return;
     const mode = document.getElementById('sortPlayersBy').value;
 
     const desired = getPlayerSortKeys(mode, n)
         .sort((a, b) => b.siab - a.siab || b.primary - a.primary || b.te - a.te || a.i - b.i)
         .map(k => k.i);
-    const current = [...Array(n).keys()]; // current[pos] = original position
-
-    // Reorder with the existing movePlayerUp(), which keeps every element id in step.
-    // It re-runs the sim after each swap, so hold that off and run once at the end.
-    const realRun = Run;
-    Run = () => {};
-    try {
-        for (let t = 0; t < n; t++) {
-            for (let c = current.indexOf(desired[t]); c > t; c--) {
-                movePlayerUp(c);
-                [current[c - 1], current[c]] = [current[c], current[c - 1]];
-            }
-        }
-    } finally {
-        Run = realRun;
-    }
-    Run();
+    state.players = desired.map(i => state.players[i]);
+    render();
+    updateResults();
 }
 
-function QSetTERun() {
+function applyQuickTEInput() {
     const te = document.getElementById("QSetTEInput").value;
     if (te === '') return;
-    for (let i = 0; i < numPlayers; i++) {
-        const teEl = document.getElementById(`playerTE${i}`);
-        if (teEl) teEl.value = te;
+    for (let i = 0; i < state.players.length; i++) {
+        setPlayerField(i, 'te', te);
     }
-    Run();
+    updateResults();
 }
 
 function enforceMinMax(el) {
-    if (el.value != "") {
+    if (el.value !== "") {
         if (parseInt(el.value) < parseInt(el.min)) {
             el.value = el.min;
         }
@@ -4533,7 +4050,7 @@ function enforceMinMax(el) {
 }
 
 function enforceMinMaxDec(el) {
-    if (el.value != "") {
+    if (el.value !== "") {
         if (parseInt(el.value) < parseInt(el.min)) {
             el.value = el.min;
         }
@@ -4544,25 +4061,11 @@ function enforceMinMaxDec(el) {
 }
 
 
-function generatePermutations(arr) {
-    if (arr.length === 0) return [[]];
-    const result = [];
-    for (let i = 0; i < arr.length; i++) {
-        const rest = arr.slice(0, i).concat(arr.slice(i + 1));
-        const restPermutations = generatePermutations(rest);
-        for (const perm of restPermutations) {
-            result.push([arr[i]].concat(perm));
-        }
-    }
-    return result;
-}
-
 const btn = document.getElementById("toggleInfo2Btn");
-const info2 = document.getElementById("info2Container");
+const assumptionsBox = document.getElementById("info2Container");
 
 btn.addEventListener("click", () => {
-    const isHidden = info2.classList.toggle("hidden");
-    btn.textContent = 'ℹ️ More Info & Assumptions';
+    assumptionsBox.classList.toggle("hidden");
 });
 
 
@@ -4571,92 +4074,63 @@ function showOptimizerError(e) {
     document.getElementById('scenarioHtmlOutput').innerHTML = `<pre>Error: ${e.message}\n${e.stack}</pre>`;
     document.getElementById('scenarioOutputContainer').classList.remove('hidden');
 }
-document.getElementById("runTokenScenariosBtn").addEventListener("click", () => optimizeWithOuterFirstPlayer(0).catch(showOptimizerError));
-document.getElementById("runTokenScenariosMeanBtn").addEventListener("click", () => optimizeWithOuterFirstPlayer(1).catch(showOptimizerError));
+document.getElementById("runTokenScenariosBtn").addEventListener("click", () => optimizeTokens(0).catch(showOptimizerError));
+document.getElementById("runTokenScenariosMeanBtn").addEventListener("click", () => optimizeTokens(1).catch(showOptimizerError));
 
 function runScenarios() {
-    //[data, data2] = gatherData();
-    //const baselineData = dataToBase64(data, data2);
-    //info2.innerHTML = baselineData;
-    const params = new URLSearchParams(window.location.search);
-    const base64Data = params.get('data');
-    //info2.innerHTML = baselineData;
     const results = [];
 
-    const simConfig = buildSimConfigFromUI();
-    const basePlayers = buildPlayersFromUI(simConfig);
+    const simConfig = buildSimConfig(state);
+    const basePlayers = buildPlayersFromState(state, simConfig);
 
 
-    Run();
+    updateResults();
     // Run() already wrote the URL; the scenario sims below don't need to
     simConfig.skipUrlUpdate = true;
-    /*
-    scenarios.forEach(scenario => {
-        const players = basePlayers.map((p, i) => {
-            const clone = clonePlayer(p);
-            return clone;
-        });
-        scenario.apply(players);
-        QPInRun();
-        //players = buildPlayersFromUI(simConfig);
-        const res = RunSimulation(players, simConfig);
-        //const data = collectScenarioResults();
-        results.push({
-            name: scenario.name,
-            ...res
-        });
-    });
-    */
     // Establish the pure T4L-legendary baseline (no 3-slot swaps) for comparison
-    const baselinePlayers = basePlayers.map((p, i) => {
-        const clone = clonePlayer(p);
-        return clone;
-    });
+    const baselinePlayers = basePlayers.map(p => clonePlayer(p));
     scenarios[0].apply(baselinePlayers, false, false);
-    const baseline = RunSimulation(baselinePlayers, simConfig);
+    const baseline = runSimulation(baselinePlayers, simConfig);
 
-    const playersLeg = basePlayers.map((p, i) => {
-        const clone = clonePlayer(p);
-        return clone;
-    });
-    scenarios[0].apply(playersLeg, false, false);
+    const allLegendaryPlayers = basePlayers.map(p => clonePlayer(p));
+    scenarios[0].apply(allLegendaryPlayers, false, false);
 
     // Edge case checks: does swapping the deflector or compass slot for a
     // "3 Slot" item (across all players) beat the all-legendary baseline?
-    const deflBetter = test3SlotReplacement(basePlayers, simConfig, baseline, 0, 1, "Deflector") !== null;
-    const compBetter = test3SlotReplacement(basePlayers, simConfig, baseline, 2, 3, "Compass") !== null;
+    const threeSlotForDeflector = test3SlotReplacement(basePlayers, simConfig, baseline, 0, 1, "Deflector") !== null;
+    const threeSlotForCompass = test3SlotReplacement(basePlayers, simConfig, baseline, 2, 3, "Compass") !== null;
 
     // CheckSIAB - players without SIAB use 3 Slot in the deflector/compass slot
     // instead of legendary, if that was shown to beat the baseline above.
-    const siabTest = testSinglePlayerSIAB(playersLeg, simConfig, baseline, deflBetter, compBetter);
+    const oneSIABResult = testSinglePlayerSIAB(allLegendaryPlayers, simConfig, baseline, threeSlotForDeflector, threeSlotForCompass);
 
     // Deflector drop check (legendary and 1-SIAB cases only, to keep output short):
     // with more unused deflector than one whole deflector, some players can swap
     // theirs for a 3 Slot. Skipped when everyone already runs a 3 Slot there.
     // (The legendary case is checked in the scenario loop below.)
-    if (siabTest && !deflBetter) {
-        siabTest.result.dropVariant = testDeflectorDrop(basePlayers, simConfig, compBetter, siabTest.slot);
+    if (oneSIABResult && !threeSlotForDeflector) {
+        oneSIABResult.result.dropVariant = testDeflectorDrop(basePlayers, simConfig, threeSlotForCompass, oneSIABResult.slot);
     }
 
 
-    if (siabTest) {
+    if (oneSIABResult) {
 
 
         if (basePlayers.length > 3) {
-            const halfResult = runHalfSIAB(basePlayers, simConfig, siabTest.slot, deflBetter, compBetter);
+            const halfResult = runHalfCoopSIAB(basePlayers, simConfig, oneSIABResult.slot, threeSlotForDeflector, threeSlotForCompass);
             let half = Math.ceil(basePlayers.length / 2);
-            let nameTmp = siabTest.name;
-            nameTmp = nameTmp.replace("1 SIAB", `${half} SIABs`);
+            let halfSIABName = oneSIABResult.name;
+            halfSIABName = halfSIABName.replace("1 SIAB", `${half} SIABs`);
 
             results.unshift({
-                name: nameTmp,
+                name: halfSIABName,
                 ...halfResult
             });
         }
 
         results.unshift({
-            name: siabTest.name,
-            ...siabTest.result
+            name: oneSIABResult.name,
+            ...oneSIABResult.result
         });
 
     }
@@ -4665,25 +4139,20 @@ function runScenarios() {
     // Run all baseline/legendary-tier scenarios, applying the 3-slot edge case
     // swaps (and updated names) wherever they were shown to beat the baseline.
     scenarios.forEach((scenario, scenarioIndex) => {
-        const players = basePlayers.map((p, i) => {
-            const clone = clonePlayer(p);
-            return clone;
-        });
-        scenario.apply(players, deflBetter, compBetter);
-        const res = RunSimulation(players, simConfig);
-        if (scenarioIndex === 0 && !deflBetter) {
-            res.dropVariant = testDeflectorDrop(basePlayers, simConfig, compBetter, null);
+        const players = basePlayers.map(p => clonePlayer(p));
+        scenario.apply(players, threeSlotForDeflector, threeSlotForCompass);
+        const res = runSimulation(players, simConfig);
+        if (scenarioIndex === 0 && !threeSlotForDeflector) {
+            res.dropVariant = testDeflectorDrop(basePlayers, simConfig, threeSlotForCompass, null);
         }
         results.push({
-            name: scenario.getName ? scenario.getName(deflBetter, compBetter) : scenario.name,
+            name: scenario.getName ? scenario.getName(threeSlotForDeflector, threeSlotForCompass) : scenario.name,
             ...res
         });
     });
 
-    displayScenarioResults(results, siabTest !== null);
+    displayScenarioResults(results, oneSIABResult !== null);
 
-    //loadDataFromUrl(base64Data);
-    //populateData2(data, data2, curentURLEncodeVer);
 }
 
 function applySIAB(player, slot) {
@@ -4700,12 +4169,12 @@ function get3SlotItem(listIndex) {
 
 // Sets every player's artifacts to the T4L legendary baseline, except that the
 // deflector and/or compass slots use "3 Slot" instead when that has been shown
-// to beat the baseline (deflBetter / compBetter).
-function setDefaultArtifacts(players, deflBetter, compBetter) {
+// to beat the baseline (threeSlotForDeflector / threeSlotForCompass).
+function setDefaultArtifacts(players, threeSlotForDeflector, threeSlotForCompass) {
     players.forEach(player => {
-        player.artifacts[0] = deflBetter ? get3SlotItem(1) : itemLists[1][0];
+        player.artifacts[0] = threeSlotForDeflector ? get3SlotItem(1) : itemLists[1][0];
         player.artifacts[1] = itemLists[2][0];
-        player.artifacts[2] = compBetter ? get3SlotItem(3) : itemLists[3][0];
+        player.artifacts[2] = threeSlotForCompass ? get3SlotItem(3) : itemLists[3][0];
         player.artifacts[3] = itemLists[4][0];
     });
 }
@@ -4721,7 +4190,7 @@ function test3SlotReplacement(basePlayers, simConfig, baseResult, slotIndex, lis
         player.artifacts[slotIndex] = get3SlotItem(listIndex);
     });
     handleArtifactChange(players);
-    const res = RunSimulation(players, simConfig);
+    const res = runSimulation(players, simConfig);
 
     if (res.maxCS > baseResult.maxCS) {
         return { result: res, name: `3 Slot in place of ${label} + Leggies` };
@@ -4729,7 +4198,7 @@ function test3SlotReplacement(basePlayers, simConfig, baseResult, slotIndex, lis
     return null;
 }
 
-function testSinglePlayerSIAB(basePlayers, simConfig, baseResult, deflBetter, compBetter) {
+function testSinglePlayerSIAB(basePlayers, simConfig, baseResult, threeSlotForDeflector, threeSlotForCompass) {
 
     let bestResult = null;
     let bestSlot = -1;
@@ -4738,15 +4207,12 @@ function testSinglePlayerSIAB(basePlayers, simConfig, baseResult, deflBetter, co
 
         // Duplicate players, and set all to legendary (3 Slot for deflector/compass
         // if that was shown to beat the baseline, since these players don't have SIAB there)
-        const players = basePlayers.map((p, i) => {
-            const clone = clonePlayer(p);
-            return clone;
-        });
-        setDefaultArtifacts(players, deflBetter, compBetter);
+        const players = basePlayers.map(p => clonePlayer(p));
+        setDefaultArtifacts(players, threeSlotForDeflector, threeSlotForCompass);
 
         applySIAB(players[0], slot);
         handleArtifactChange(players);
-        const res = RunSimulation(players, simConfig);
+        const res = runSimulation(players, simConfig);
 
         if (!bestResult || res.maxCS > bestResult.maxCS) {
             bestResult = res;
@@ -4766,8 +4232,8 @@ function testSinglePlayerSIAB(basePlayers, simConfig, baseResult, deflBetter, co
         let resName = "1 SIAB in place of " + artifactNames[bestSlot] + " + Leggies";
 
         const restSwaps = [];
-        if (deflBetter) restSwaps.push("Deflector");
-        if (compBetter) restSwaps.push("Compass");
+        if (threeSlotForDeflector) restSwaps.push("Deflector");
+        if (threeSlotForCompass) restSwaps.push("Compass");
         if (restSwaps.length > 0) {
             resName += ", Rest 3 Slot in place of " + restSwaps.join("/");
         }
@@ -4778,24 +4244,24 @@ function testSinglePlayerSIAB(basePlayers, simConfig, baseResult, deflBetter, co
     return null;
 }
 
-function runHalfSIAB(basePlayers, simConfig, slot, deflBetter, compBetter) {
+function runHalfCoopSIAB(basePlayers, simConfig, slot, threeSlotForDeflector, threeSlotForCompass) {
 
     const players = basePlayers.map(p => clonePlayer(p));
-    setDefaultArtifacts(players, deflBetter, compBetter);
+    setDefaultArtifacts(players, threeSlotForDeflector, threeSlotForCompass);
     const half = Math.ceil(players.length / 2);
 
     for (let i = 0; i < half; i++) {
         applySIAB(players[i], slot);
     }
     handleArtifactChange(players);
-    return RunSimulation(players, simConfig);
+    return runSimulation(players, simConfig);
 }
 
-// T4L legendaries for everyone (3 Slot compass if compBetter), optional T4L SIAB for
+// T4L legendaries for everyone (3 Slot compass if threeSlotForCompass), optional T4L SIAB for
 // player 0, and the last `k` players running a 3 Slot instead of their deflector.
-function buildDeflDropPlayers(basePlayers, compBetter, siabSlot, k) {
+function buildDeflectorDropPlayers(basePlayers, threeSlotForCompass, siabSlot, k) {
     const players = basePlayers.map(p => clonePlayer(p));
-    setDefaultArtifacts(players, false, compBetter);
+    setDefaultArtifacts(players, false, threeSlotForCompass);
     if (siabSlot !== null) applySIAB(players[0], siabSlot);
     const N = players.length;
     for (let i = N - k; i < N; i++) {
@@ -4810,75 +4276,29 @@ function buildDeflDropPlayers(basePlayers, compBetter, siabSlot, k) {
 // k = (whole deflectors unused) down to 1 droppers. Droppers are the last players, so
 // player 0 keeps the top score. Returns the best { result, k } that beats nobody
 // dropping, or null.
-function testDeflectorDrop(basePlayers, simConfig, compBetter, siabSlot) {
+function testDeflectorDrop(basePlayers, simConfig, threeSlotForCompass, siabSlot) {
     const N = basePlayers.length;
     if (N < 2) return null;
 
-    const refPlayers = buildDeflDropPlayers(basePlayers, compBetter, siabSlot, 0);
-    const ref = RunSimulation(refPlayers, simConfig);
+    const refPlayers = buildDeflectorDropPlayers(basePlayers, threeSlotForCompass, siabSlot, 0);
+    const ref = runSimulation(refPlayers, simConfig);
     if (!ref.success) return null;
 
     // [before SIAB swap, after]; with SIAB, allow the larger and let the sim decide
-    const [unusedBefore, unusedAfter] = getDeflectorDropPerc(refPlayers, ref.totalDeflector, ref.siabActive);
+    const [unusedBefore, unusedAfter] = getUnusedDeflectorPercents(refPlayers, ref.totalDeflectorPercent, ref.siabActive);
     const unused = ref.siabActive ? Math.max(unusedBefore, unusedAfter) : unusedAfter;
-    const deflPercent = itemLists[1][0].deflectorPercent;
-    const kMax = Math.min(Math.floor(unused / deflPercent), N - 1);
+    const t4lDeflectorPercent = itemLists[1][0].deflectorPercent;
+    const maxDroppers = Math.min(Math.floor(unused / t4lDeflectorPercent), N - 1);
 
     let best = null;
-    for (let k = kMax; k >= 1; k--) {
-        const res = RunSimulation(buildDeflDropPlayers(basePlayers, compBetter, siabSlot, k), simConfig);
+    for (let k = maxDroppers; k >= 1; k--) {
+        const res = runSimulation(buildDeflectorDropPlayers(basePlayers, threeSlotForCompass, siabSlot, k), simConfig);
         const bar = best ? best.result.maxCS : ref.maxCS;
         if (res.success && res.maxCS > bar) best = { result: res, k };
     }
     return best;
 }
 
-function collectScenarioResults() {
-    const coopTable = document.getElementById("coopTable");
-    const cells = coopTable.querySelectorAll("td");
-    const playerTable = document.getElementById("playersTable");
-    const cells2 = playerTable.querySelectorAll("td");
-    const tmp = getSecondLineWithImages(cells2[1], ':afx_tachyon_stone_4:');
-    const tmp2 = getSecondLineWithImages(cells2[2], ':afx_quantum_stone_4:');
-    const stones = tmp + ', ' + tmp2;
-    return {
-        maxCS,
-        minCS,
-        stones
-    };
-}
-
-
-function getSecondLineWithImages(cell, s) {
-    if (!cell) return "";
-
-    // Clone so we don't touch the real DOM
-    const clone = cell.cloneNode(true);
-
-    // Replace images with text
-    clone.querySelectorAll("img").forEach(img => {
-        img.replaceWith(document.createTextNode(s));
-    });
-
-    // Find the <br>
-    const br = clone.querySelector("br");
-    if (!br) return "";
-
-    // Collect all nodes AFTER the <br>
-    let text = "";
-    let node = br.nextSibling;
-
-    while (node) {
-        if (node.nodeType === Node.TEXT_NODE) {
-            text += node.textContent;
-        } else if (node.nodeType === Node.ELEMENT_NODE) {
-            text += node.textContent;
-        }
-        node = node.nextSibling;
-    }
-
-    return text.trim();
-}
 
 
 
@@ -4889,21 +4309,10 @@ function displayScenarioResults(results, hasSIAB) {
 
     // Clear HTML output
     htmlOut.innerHTML = "";
-    const lines = [];
     textarea.style.display = "block";
 
-    // Build link with current settings
-    const params = new URLSearchParams(window.location.search);
-    const base64Data = params.get('data');
-    let url = `${window.location.origin}${window.location.pathname}?data=${base64Data}`;
-
-    if (coopNameFromURL) {
-        const coopEncoded = btoa(encodeURIComponent(coopNameFromURL));
-        url += `&c=${coopEncoded}`;
-    }
-
     // Player count
-    const numPlayers = document.getElementById("numPlayers").value;
+    const numPlayers = state.players.length;
 
     const complTime = approxTime(results[4].completionTime); //estimate completion time using mixed deflectors
 
@@ -4986,7 +4395,7 @@ document.getElementById("copyScenarioBtn").addEventListener("click", async () =>
         lines[offset] = `**` + lines[offset] + '**' + ` ` + (discordLink);
         textToCopy = lines.join("\n");
     }
-    // Case 2: HTML/pre mode (renderScenarioResults)
+    // Case 2: HTML/pre mode (showOptimizerResults)
     else {
         const pre = htmlOut.querySelector("pre");
         if (pre) {
@@ -5001,10 +4410,8 @@ document.getElementById("copyScenarioBtn").addEventListener("click", async () =>
 
 document.addEventListener("input", hideScenarioOutput);
 document.addEventListener("change", hideScenarioOutput);
-const tokenSweepResults = [];
-
-async function optimizeWithOuterFirstPlayer(meanFlag) {
-    const simConfig = buildSimConfigFromUI();
+async function optimizeTokens(meanFlag) {
+    const simConfig = buildSimConfig(state);
     simConfig.skipUrlUpdate = true;
 
     if (simConfig.numPlayers > 20) {
@@ -5015,10 +4422,10 @@ async function optimizeWithOuterFirstPlayer(meanFlag) {
         document.getElementById('scenarioOutputContainer').classList.remove("hidden");
         return;
     }
-    const basePlayers = buildPlayersFromUI(simConfig);
-    const N = basePlayers.length;
+    const basePlayers = buildPlayersFromState(state, simConfig);
 
-    tokenSweepResults.length = 0;
+    // Every token combination tried in this run, with its CS
+    const sweepResults = [];
     const seen = new Set();
 
     let bestCS = -Infinity;
@@ -5058,8 +4465,8 @@ async function optimizeWithOuterFirstPlayer(meanFlag) {
 
         let results;
         try {
-            results = RunSimulation(players, simConfig);
-        } catch(e) {
+            results = runSimulation(players, simConfig);
+        } catch {
             evaluate.lastImproved = false;
             return null;
         }
@@ -5076,7 +4483,7 @@ async function optimizeWithOuterFirstPlayer(meanFlag) {
             bestCS = csValue;
         }
 
-        tokenSweepResults.push({
+        sweepResults.push({
             tokens: [...tokens],
             cs: csValue
         });
@@ -5086,29 +4493,23 @@ async function optimizeWithOuterFirstPlayer(meanFlag) {
     evaluate.lastImproved = false;
 
     // Outer sweep: first player
-    for (let p0 = 1; p0 <= 8; p0++) {
-        await optimizeRestGivenFirstPlayer({
-            p0,
+    for (let firstPlayerTokens = 1; firstPlayerTokens <= 8; firstPlayerTokens++) {
+        await optimizeOtherPlayersTokens({
+            firstPlayerTokens,
             basePlayers,
-            simConfig,
             evaluate
         });
     }
 
-    if (tokenSweepResults.length === 0) return;
+    if (sweepResults.length === 0) return;
 
-    const best = tokenSweepResults.reduce(
-        (a, b) => (b.cs > a.cs ? b : a)
-    );
-
-    renderScenarioResults({ best, all: tokenSweepResults, meanFlag });
+    showOptimizerResults({ meanFlag, sweepResults });
 }
 
 
-async function optimizeRestGivenFirstPlayer({
-    p0,
+async function optimizeOtherPlayersTokens({
+    firstPlayerTokens,
     basePlayers,
-    simConfig,
     evaluate
 }) {
     const N = basePlayers.length;
@@ -5121,7 +4522,7 @@ async function optimizeRestGivenFirstPlayer({
 
     for (let t = 0; t <= 8; t++) {
         const tokens = Array(N).fill(t);
-        tokens[0] = p0;
+        tokens[0] = firstPlayerTokens;
 
         const cs = await evaluate(tokens);
         if (cs !== null && cs !== undefined && cs > bestUniform.cs) {
@@ -5132,21 +4533,24 @@ async function optimizeRestGivenFirstPlayer({
     if (!bestUniform.tokens) return;
 
     // --- Case B: front-loaded permutations (players 1 →)
-    await frontLoadedNestedSweep({
+    await nestedSweep({
         baseTokens: bestUniform.tokens,
-        evaluate
+        evaluate,
+        slotsAt: frontLoadedSlots
     });
 
     // --- Case C: back-loaded permutations (players N-1 ←)
-    await backLoadedNestedSweep({
+    await nestedSweep({
         baseTokens: bestUniform.tokens,
-        evaluate
+        evaluate,
+        slotsAt: backLoadedSlots
     });
 
     // --- Case D: symmetric front/back loading
-    await symmetricNestedSweep({
+    await nestedSweep({
         baseTokens: bestUniform.tokens,
-        evaluate
+        evaluate,
+        slotsAt: symmetricSlots
     });
 }
 
@@ -5160,7 +4564,7 @@ function clonePlayer(player) {
         player
     );
 
-    // Deep-clone mutable sim statefh
+    // Deep-clone mutable sim state
     clone.stats = structuredClone(player.stats);
     clone.rates = structuredClone(player.rates);
     clone.flags = structuredClone(player.flags);
@@ -5168,47 +4572,28 @@ function clonePlayer(player) {
 
 
     // Explicit reset if needed
-    // clone.eggsDelivered = 0;
 
     return clone;
 }
 
-function evaluateAndStore(basePlayers, simConfig, tokens, seen) {
-    const players = basePlayers.map((p, i) => {
-        const clone = clonePlayer(p);
-        clone.tokens = tokens[i];
-        return clone;
-    });
-
-    const key = tokenKey(tokens);
-    if (seen.has(key)) return null;
-    seen.add(key);
-
-    const results = RunSimulation(players, simConfig);
-
-    if (!results.success) return null;
-
-    const entry = {
-        tokens: [...tokens],
-        cs: results.maxCS
-    };
-
-    tokenSweepResults.push(entry);
-    return entry.cs;
-}
-async function frontLoadedNestedSweep({
+// Raises tokens one at a time, depth by depth, keeping a raise only while CS improves.
+// slotsAt(depth, N) gives the players raised together at that depth (null when done):
+// front-loaded goes 1 → N-1, back-loaded N-1 → 1, symmetric pairs both ends inward.
+async function nestedSweep({
     baseTokens,
     evaluate,
+    slotsAt,
     tokenCap = 12
 }) {
     const N = baseTokens.length;
     const tokens = [...baseTokens];
 
-    async function sweepAt(index, localBestCS) {
-        if (index >= N) return localBestCS;
+    async function sweepAt(depth, localBestCS) {
+        const slots = slotsAt(depth, N);
+        if (!slots) return localBestCS;
 
-        while (tokens[index] < tokenCap) {
-            tokens[index]++;
+        while (slots.every(i => tokens[i] < tokenCap)) {
+            slots.forEach(i => tokens[i]++);
 
             const cs = await evaluate(tokens);
             if (cs === undefined) {
@@ -5216,85 +4601,9 @@ async function frontLoadedNestedSweep({
                 continue;
             }
             if (cs === null || cs <= localBestCS) {
-                tokens[index]--;
+                slots.forEach(i => tokens[i]--);
                 break;
             }
-            localBestCS = cs;
-            localBestCS = await sweepAt(index + 1, localBestCS);
-        }
-
-        return localBestCS;
-    }
-
-    await sweepAt(1);
-}
-async function backLoadedNestedSweep({
-    baseTokens,
-    evaluate,
-    tokenCap = 12
-}) {
-    const N = baseTokens.length;
-    const tokens = [...baseTokens];
-
-    async function sweepAt(index, localBestCS) {
-        if (index <= 0) return localBestCS;
-
-        while (tokens[index] < tokenCap) {
-            tokens[index]++;
-
-            const cs = await evaluate(tokens);
-            if (cs === undefined) {
-                continue;
-            }
-            if (cs === null || cs <= localBestCS) {
-                tokens[index]--;
-                break;
-            }
-
-            localBestCS = cs;
-            localBestCS = await sweepAt(index - 1, localBestCS);
-        }
-
-        return localBestCS;
-    }
-
-    await sweepAt(N - 1, -Infinity);
-}
-
-async function symmetricNestedSweep({
-    baseTokens,
-    evaluate,
-    tokenCap = 12
-}) {
-    const N = baseTokens.length;
-    const tokens = [...baseTokens];
-
-    const maxDepth = Math.floor((N - 1) / 2);
-
-    async function sweepAt(depth, localBestCS) {
-        const left = 1 + depth;
-        const right = N - 1 - depth;
-
-        if (left >= right) return localBestCS;
-        if (left <= 0 || right >= N) return localBestCS;
-
-        while (
-            tokens[left] < tokenCap &&
-            tokens[right] < tokenCap
-        ) {
-            tokens[left]++;
-            tokens[right]++;
-
-            const cs = await evaluate(tokens);
-            if (cs === undefined) {
-                continue;
-            }
-            if (cs === null || cs <= localBestCS) {
-                tokens[left]--;
-                tokens[right]--;
-                break;
-            }
-
             localBestCS = cs;
             localBestCS = await sweepAt(depth + 1, localBestCS);
         }
@@ -5302,39 +4611,14 @@ async function symmetricNestedSweep({
         return localBestCS;
     }
 
-    await sweepAt(0);
+    await sweepAt(0, -Infinity);
 }
 
-function getResultsSortedByCS() {
-    return [...tokenSweepResults].sort((a, b) => b.cs - a.cs);
-}
+const frontLoadedSlots = (depth, N) => (1 + depth < N ? [1 + depth] : null);
+const backLoadedSlots = (depth, N) => (N - 1 - depth > 0 ? [N - 1 - depth] : null);
+const symmetricSlots = (depth, N) => (1 + depth < N - 1 - depth ? [1 + depth, N - 1 - depth] : null);
 
-function formatTokens(tokens) {
-    if (!tokens.length) return "";
-
-    const parts = [];
-    let current = tokens[0];
-    let count = 1;
-
-
-    for (let i = 1; i < tokens.length; i++) {
-        if (tokens[i] === current) {
-            count++;
-        } else {
-            parts.push(`${String(count).padStart(2, " ")}` + String.fromCodePoint(0x1F9D1, 0x200D, 0x1F33E) + ` ${String(current).padStart(2, " ")}` + String.fromCodePoint(0x1FA99));
-            current = tokens[i];
-            count = 1;
-        }
-    }
-
-    parts.push(`${String(count).padStart(2, " ")}` + String.fromCodePoint(0x1F9D1, 0x200D, 0x1F33E) + ` ${current}` + String.fromCodePoint(0x1FA99));
-    return parts.join(", ");
-}
-
-
-
-
-function renderScenarioResults({ best, all, meanFlag }) {
+function showOptimizerResults({ meanFlag, sweepResults }) {
     const container = document.getElementById("scenarioOutputContainer");
     const textarea = document.getElementById("scenarioOutput");
     const htmlOut = document.getElementById("scenarioHtmlOutput");
@@ -5347,12 +4631,12 @@ function renderScenarioResults({ best, all, meanFlag }) {
     // Hide textarea
     textarea.style.display = "none";
 
-    const sorted = getResultsSortedByCS();
+    const sorted = [...sweepResults].sort((a, b) => b.cs - a.cs);
 
     // Build URL for best result
-    const [data, data2, repeatedPrefix] = gatherDOMData(sorted[0].tokens);
+    const [data, data2, repeatedPrefix] = encodeState(state, { tokens: sorted[0].tokens });
     const base64Data = dataToBase64(data, data2);
-    const version = repeatedPrefix ? curentURLEncodeVer.replace('-', '_') : curentURLEncodeVer;
+    const version = repeatedPrefix ? currentURLEncodeVer.replace('-', '_') : currentURLEncodeVer;
     const url = `${window.location.origin}${window.location.pathname}?data=${version + base64Data}`;
 
     const pre = document.createElement("pre");
@@ -5365,26 +4649,21 @@ function renderScenarioResults({ best, all, meanFlag }) {
     bestLine.href = url;
     bestLine.target = "_blank";
     bestLine.textContent = `Optimal Found: ${Math.round(sorted[0].cs)} — ${sorted[0].tokens.join(' ')}`;
-    //bestLine.style.display = "inline-block";
     bestLine.style.color = "inherit";
     bestLine.style.textDecoration = "underline";
-    //bestLine.style.fontWeight = "inherit";
     bestLine.style.cursor = "pointer";
 
     pre.appendChild(bestLine);
     pre.appendChild(document.createTextNode("\n"));
     pre.appendChild(document.createTextNode(`\nCS - Tokens:\n`));
 
-    // htmlOut.appendChild(bestLine);
 
-    // const lines = [];
 
     for (let i = 0; i < Math.min(sorted.length, 10); i++) {
         const r = sorted[i];
         pre.appendChild(
             document.createTextNode(`${Math.round(r.cs)} — ${r.tokens.join(' ')}\n`)
         );
-        //lines.push(`CS: ${r.cs} — ${formatTokens(r.tokens)}`);
     }
     if (sorted.length > 10) {
         pre.appendChild(
@@ -5392,10 +4671,273 @@ function renderScenarioResults({ best, all, meanFlag }) {
         );
     }
 
-    // pre.textContent = lines.join("\n");
     htmlOut.appendChild(pre);
 
     container.classList.remove("hidden");
 }
 
+// ─── PAGE CONTROLS ───────────────────────────────────────────────────────
+// Collapsible cards: clicking a card header folds its body; the state is remembered
+function toggleCard(header) {
+    const body = header.nextElementSibling;
+    const chevron = header.querySelector('.card-chevron');
+    const collapsed = body.classList.toggle('card-body--collapsed');
+    chevron.style.transform = collapsed ? 'rotate(180deg)' : '';
+    const key = 'card-collapsed:' + header.querySelector('.card-title').textContent.trim();
+    localStorage.setItem(key, collapsed ? '1' : '0');
+}
 
+document.addEventListener('click', e => {
+    const header = e.target.closest('.card-header.collapsible');
+    if (header) toggleCard(header);
+});
+
+// Number boxes with data-enforce clamp to their min/max as you type: "int" boxes
+// (counts) round to whole numbers, "dec" boxes keep decimals
+document.addEventListener('keyup', e => {
+    const mode = e.target.dataset && e.target.dataset.enforce;
+    if (mode === 'int') enforceMinMax(e.target);
+    else if (mode === 'dec') enforceMinMaxDec(e.target);
+});
+
+// Quick Deflector / TE / SIAB inputs, the Sort button and Paste Player List
+(function () {
+    const input = document.getElementById("QPlayerInput");
+    const errorMsg = document.getElementById("errorMsg");
+    input.addEventListener("input", function () {
+        let clean = this.value.replace(/[^\d\s]/g, '');
+        const entries = clean.trim().split(/\s+/).filter(n => n !== '');
+        if (entries.length > 5) {
+            clean = entries.slice(0, 5).join(' ') + ' ';
+            errorMsg.style.display = 'inline';
+        } else {
+            errorMsg.style.display = 'none';
+        }
+        this.value = clean;
+    });
+    input.onchange = () => applyQuickDeflectorInput();
+    document.getElementById("QSetTEInput").onchange = () => applyQuickTEInput();
+
+    const siabInput = document.getElementById("QSIABInput");
+    siabInput.addEventListener("input", function () {
+        let clean = this.value.replace(/[^\d\s]/g, '');
+        const entries = clean.trim().split(/\s+/).filter(n => n !== '');
+        if (entries.length > 3) clean = entries.slice(0, 3).join(' ') + ' ';
+        this.value = clean;
+    });
+    siabInput.onchange = () => applyQuickSIABInput();
+    document.getElementById("QSIABSlot").onchange = () => applyQuickSIABInput();
+    document.getElementById("sortPlayersBtn").onclick = () => sortPlayers();
+    document.getElementById("pastePlayerListBtn").onclick = () => applyPastedPlayerList();
+    const pasteBox = document.getElementById("pastePlayerList");
+    pasteBox.addEventListener("input", previewPastedPlayerList);
+    // The "read as" box scrolls with the list, so their lines stay side by side
+    pasteBox.addEventListener("scroll", () => { document.getElementById("pastePlayerPreview").scrollTop = pasteBox.scrollTop; });
+    previewPastedPlayerList();
+})();
+
+// ── Sticky Summary Panel ──────────────────────
+(function () {
+    const panel      = document.getElementById('stickySummary');
+    const header     = document.getElementById('stickySummaryHeader');
+    const body       = document.getElementById('stickySummaryBody');
+    const toggleIcon = document.getElementById('stickySummaryToggleIcon');
+    const headRow    = document.getElementById('stickySummaryHead');
+    const bodyRows   = document.getElementById('stickySummaryRows');
+    const coopStats  = document.getElementById('stickySummaryCoopStats');
+    const sourceTable = document.getElementById('playersTable');
+    const coopTable   = document.getElementById('coopTable');
+
+    let collapsed = false;
+
+    header.addEventListener('click', () => {
+        collapsed = !collapsed;
+        body.classList.toggle('collapsed', collapsed);
+        toggleIcon.textContent = collapsed ? '▼' : '▲';
+    });
+
+    function refreshCoopStats() {
+        const rows = coopTable.querySelectorAll('tr');
+        if (rows.length < 2) { coopStats.innerHTML = ''; return; }
+        const cells = rows[1].querySelectorAll('td');
+        const maxCSCell  = cells[2];
+        const meanCSCell = cells[3];
+        if (!maxCSCell || !meanCSCell) { coopStats.innerHTML = ''; return; }
+
+        function statHTML(cell, label, refKey) {
+            const firstText = Array.from(cell.childNodes)
+                .find(n => n.nodeType === Node.TEXT_NODE);
+            const val = firstText ? firstText.textContent.trim() : (cell.textContent.trim().split(' ')[0] || '—');
+            if (!val) return '';
+
+            const refVal = parseFloat(cell.dataset[refKey]);
+            const curVal = parseFloat(val);
+            let deltaSpan = '';
+            let refLine = '';
+            if (!isNaN(refVal) && !isNaN(curVal)) {
+                const diff = Math.round((curVal - refVal) * 1e2) / 1e2;
+                const sign = diff > 0 ? '+' : '';
+                const colour = diff > 0 ? 'var(--green,#34d399)' : diff < 0 ? 'var(--red,#f87171)' : 'var(--text-muted)';
+                if (diff !== 0) deltaSpan = ` <span style="color:${colour};font-size:10px">(${sign}${diff})</span>`;
+                refLine = `<span style="font-size:9px;color:var(--text-muted);white-space:nowrap">ref:${refVal}</span>`;
+            }
+            return `<div style="display:flex;flex-direction:column;min-width:0">
+                    <span class="coop-stat-label">${label}</span>
+                    <span class="coop-stat-value" style="white-space:nowrap">${val}${deltaSpan}</span>
+                    ${refLine}
+                </div>`;
+        }
+
+        const maxHTML  = statHTML(maxCSCell,  'max CS',  'refMax');
+        const meanHTML = statHTML(meanCSCell, 'mean CS', 'refMean');
+        if (!maxHTML && !meanHTML) { coopStats.innerHTML = ''; return; }
+        coopStats.innerHTML = maxHTML + `<div class="coop-stat-sep"></div>` + meanHTML;
+    }
+
+    function refreshSummary() {
+        const rows = sourceTable.querySelectorAll('tbody tr, tr:not(:first-child)');
+        const headerCells = sourceTable.querySelectorAll('th');
+
+        // Find column indices
+        let nameIdx = -1, csIdx = -1, refIdx = -1;
+        headerCells.forEach((th, i) => {
+            const text = th.textContent.trim().toLowerCase();
+            if (text === 'player') nameIdx = i;
+            if (text === 'cs') csIdx = i;
+            if (th.classList.contains('reference-col')) refIdx = i;
+        });
+
+        // Fallback: player is col 0, CS is last col before ref
+        if (nameIdx === -1) nameIdx = 0;
+        if (csIdx === -1) csIdx = headerCells.length - 1 - (refIdx !== -1 ? 1 : 0);
+
+        const dataRows = Array.from(rows).filter(r => r.querySelectorAll('td').length > 1);
+
+        // Always show the panel (even with 0 rows — shows empty state)
+        panel.classList.add('visible');
+
+        // Build header
+        headRow.innerHTML = '';
+        const headers = ['Player', 'CS'];
+        if (refIdx !== -1) headers.push('Ref CS');
+        headers.forEach(h => {
+            const th = document.createElement('th');
+            th.textContent = h;
+            headRow.appendChild(th);
+        });
+
+        // Build rows
+        bodyRows.innerHTML = '';
+
+        if (dataRows.length === 0) {
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = refIdx !== -1 ? 3 : 2;
+            td.textContent = 'No results yet';
+            td.style.cssText = 'color:var(--text-muted);font-style:italic;text-align:center;padding:10px 8px;';
+            tr.appendChild(td);
+            bodyRows.appendChild(tr);
+            return;
+        }
+
+        dataRows.forEach(row => {
+            const cells = row.querySelectorAll('td');
+            if (cells.length === 0) return;
+
+            const tr = document.createElement('tr');
+
+            // Name
+            const nameTd = document.createElement('td');
+            nameTd.textContent = cells[nameIdx]?.textContent?.trim() || '';
+            tr.appendChild(nameTd);
+
+            // CS — may contain "95<br>(+2)" from scripts.js
+            const csTd = document.createElement('td');
+            const sourceCS = cells[csIdx];
+            const csRaw = sourceCS?.innerHTML?.trim() || '';
+            const csParts = csRaw.split(/<br\s*\/?>/i);
+            if (csParts.length > 1) {
+                csTd.innerHTML = csParts[0].trim() + '<br><span class="diff-line">' + csParts[1].trim() + '</span>';
+            } else {
+                // Always render two lines so row height is stable
+                csTd.innerHTML = (sourceCS?.textContent?.trim() || '') + '<br><span class="diff-line">&nbsp;</span>';
+            }
+            if (sourceCS?.classList.contains('increase')) csTd.classList.add('increase');
+            if (sourceCS?.classList.contains('decrease')) csTd.classList.add('decrease');
+            tr.appendChild(csTd);
+
+            // Ref CS — always render two lines for stable height
+            if (refIdx !== -1) {
+                const refTd = document.createElement('td');
+                const refSource = cells[refIdx];
+                const refRaw = refSource?.textContent?.trim() || '';
+                const match = refRaw.match(/^([^\(]+)(\(.*\))?$/s);
+                const mainVal = match ? match[1].trim() : refRaw;
+                const diffVal = (match && match[2]) ? match[2].trim() : '&nbsp;';
+                refTd.innerHTML = mainVal + '<br><span class="diff-line">' + diffVal + '</span>';
+                tr.appendChild(refTd);
+            }
+
+            bodyRows.appendChild(tr);
+        });
+    }
+
+    // Show panel immediately; refreshSummary will populate it
+    panel.classList.add('visible');
+    refreshCoopStats();
+    refreshSummary();
+    const observer = new MutationObserver(refreshSummary);
+    observer.observe(sourceTable, { childList: true, subtree: true, characterData: true });
+    const coopObserver = new MutationObserver(refreshCoopStats);
+    coopObserver.observe(coopTable, { childList: true, subtree: true, characterData: true });
+
+    // Also re-check when ref column is added/removed
+    const saveBtn = document.getElementById('saveReference');
+    if (saveBtn) saveBtn.addEventListener('click', () => setTimeout(refreshSummary, 100));
+})();
+
+// Floating tooltip for .info-tip--down (escapes table overflow)
+(function () {
+    const tip = document.getElementById('floatingTip');
+
+    function positionTip(e) {
+        const pad = 12;
+        let x = e.clientX + pad;
+        let y = e.clientY + pad;
+        if (x + 220 > window.innerWidth) x = e.clientX - 220 - pad;
+        if (y + tip.offsetHeight > window.innerHeight) y = e.clientY - tip.offsetHeight - pad;
+        tip.style.left = x + 'px';
+        tip.style.top  = y + 'px';
+    }
+
+    // Use delegation so it works for dynamically generated elements (e.g. mean CS header)
+    document.addEventListener('mouseover', function (e) {
+        const el = e.target.closest('.info-tip--down');
+        if (!el) return;
+        tip.textContent = el.dataset.tip;
+        tip.classList.add('visible');
+        positionTip(e);
+    });
+    document.addEventListener('mousemove', function (e) {
+        if (tip.classList.contains('visible')) positionTip(e);
+    });
+    document.addEventListener('mouseout', function (e) {
+        const el = e.target.closest('.info-tip--down');
+        if (el) tip.classList.remove('visible');
+    });
+})();
+
+// Apply the remembered collapsed state to each card
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.card-header.collapsible').forEach(function (header) {
+        const title = header.dataset.title;
+        const key = 'card-collapsed:' + title;
+        if (localStorage.getItem(key) === '1') {
+            header.nextElementSibling.classList.add('card-body--collapsed');
+            header.querySelector('.card-chevron').style.transform = 'rotate(180deg)';
+        }
+    });
+    // Remove the temporary FOUC-prevention style now that classes are applied
+    const fouc = document.getElementById('card-collapsed-fouc');
+    if (fouc) fouc.remove();
+});

@@ -3,7 +3,7 @@
    Shares design tokens with the Speedrun Sandbox.
    ════════════════════════════════════════════════ */
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=DM+Mono:wght@400;500&display=swap');
+/* Fonts: DM Sans and DM Mono, loaded by the <link> in stone-calc.html */
 
 /* ── CSS Variables ────────────────────────────── */
 :root {
@@ -958,7 +958,8 @@ tr:hover td { background: var(--surface2); }
 
 
 
-/* ===== GATOREGG-NOTICE-TEMP: START (added 2026-07-30, remove after ~2026-08-13) ===== */
+/* ===== GATOREGG-NOTICE-TEMP: START (added 2026-07-30, remove after ~2026-08-13) =====
+   Disabled; kept as a skeleton for the next colleggtible (see showColleggtibleNotice in scriptsStoneCalc.js)
 .gatoregg-popup {
     display: block;
     width: 100%;
@@ -980,7 +981,7 @@ tr:hover td { background: var(--surface2); }
 }
 .gatoregg-popup strong { color: var(--amber); }
 .gatoregg-popup[hidden] { display: none !important; }
-/* ===== GATOREGG-NOTICE-TEMP: END ===== */
+   ===== GATOREGG-NOTICE-TEMP: END ===== */
 
 /* ── Legacy class compat (referenced by JS) ───── */
 .row { display: flex; margin-bottom: 4px; }

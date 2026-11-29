@@ -10,7 +10,6 @@
 :root {
     --amber: #f59e0b;
     --amber-hover: #fbbf24;
-    --amber-dim: #92400e;
     --amber-glow: rgba(245,158,11,0.12);
 
     --bg: #111318;
@@ -19,6 +18,7 @@
     --surface3: #282d39;
     --border: rgba(255,255,255,0.07);
     --border-strong: rgba(255,255,255,0.14);
+    --border-accent: rgba(245,158,11,0.3);
 
     --text-primary: #e2e6f0;
     --text-secondary: #9aa3b5;
@@ -47,6 +47,7 @@ body.light-mode {
     --surface3: #eaecf2;
     --border: rgba(0,0,0,0.07);
     --border-strong: rgba(0,0,0,0.14);
+    --border-accent: rgba(217,119,6,0.3);
 
     --text-primary: #111827;
     --text-secondary: #4b5563;
@@ -107,7 +108,6 @@ body {
     align-items: center;
     gap: 8px;
 }
-.brand-icon { font-size: 18px; }
 .brand-icon-img { width: 20px; height: 20px; object-fit: contain; image-rendering: crisp-edges; }
 .brand-name {
     font-family: 'DM Mono', monospace;
@@ -285,20 +285,14 @@ body {
 
 /* Player generation and everything after spans full width */
 .card:nth-of-type(3),
-#infoContainer, #playersContainer, #boostOrderContainer,
-#optimizeOrderContainer, #runContainer, #run,
+#infoContainer, #playersContainer,
 #resultsContainer, #coopTable, #SIABSwapContainer,
 .btv-row, #saveReference, #playersTable,
-.button-row, #info2Container, .scenario-output-wrapper,
-#savedPlayerContainer {
+.button-row, #info2Container, .scenario-output-wrapper {
     grid-column: 1 / -1;
 }
 
 /* ── Version Segment ──────────────────────────── */
-.segment-control-wrapper {
-    display: flex;
-    justify-content: center;
-}
 .segment-control {
     display: flex;
     align-items: center;
@@ -419,16 +413,8 @@ body {
 }
 .field-row--stack { align-items: start; padding-top: 2px; }
 
-/* Override .controls grid when it's also a field-row */
-.controls.field-row {
-    display: grid;
-    grid-template-columns: 195px 1fr;
-    align-items: center;
-    gap: 10px;
-    min-height: 34px;
-    /* reset legacy .controls styles */
-    margin-bottom: 10px;
-}
+/* The .controls rows get extra space below */
+.controls.field-row { margin-bottom: 10px; }
 
 .field-label {
     font-size: 13px;
@@ -438,7 +424,6 @@ body {
     line-height: 1.4;
     padding-right: 2px;
 }
-.sup-marker { color: var(--amber); font-size: 10px; }
 
 /* ── Footnote tooltip circles ─────────────────── */
 .info-tip {
@@ -514,7 +499,8 @@ body {
 
 /* ── Inputs ───────────────────────────────────── */
 input[type="number"],
-input[type="text"] {
+input[type="text"],
+textarea {
     background: var(--input-bg);
     color: var(--input-text);
     border: 1px solid var(--input-border);
@@ -527,7 +513,8 @@ input[type="text"] {
     transition: border-color 0.2s, box-shadow 0.2s;
 }
 input[type="number"]:focus,
-input[type="text"]:focus {
+input[type="text"]:focus,
+textarea:focus {
     border-color: var(--amber);
     box-shadow: 0 0 0 3px var(--amber-glow);
 }
@@ -669,6 +656,38 @@ option {
 
 /* ── Quick Input ──────────────────────────────── */
 .qinput-block { display: flex; flex-direction: column; gap: 5px; }
+/* Paste Player List: the list box and, beside it, what each line is read as */
+.paste-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.paste-pair > * { flex: 1 1 240px; }
+textarea.paste-list { max-width: none; height: auto; min-height: 9.75em; resize: vertical; line-height: 1.5; white-space: pre; overflow-x: auto; }
+textarea.paste-list::placeholder { color: var(--text-muted); }
+/* Same font, line height, padding and border width as the list, so the lines line up */
+.paste-preview {
+    min-height: 9.75em;
+    max-height: 18em;
+    overflow: auto;
+    padding: 6px 10px;
+    background: var(--surface2);
+    border: 1px dashed var(--input-border);
+    border-radius: var(--radius-sm);
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+.paste-read { white-space: pre; }
+.paste-read b { color: var(--text-primary); font-weight: 600; }
+.paste-read--error { color: #ff6b6b; }
+.paste-read--skip { color: var(--text-muted); font-style: italic; }
+.paste-read--total { color: var(--text-muted); }
+/* The example's reading is greyed out like the list's placeholder */
+.paste-preview--example, .paste-preview--example .paste-read, .paste-preview--example .paste-read b { color: var(--text-muted); font-weight: normal; }
+.paste-msg { font-size: 12px; line-height: 1.5; }
+.paste-msg:empty { display: none; }
+.paste-msg ul { margin: 4px 0 0 18px; padding: 0; }
+.paste-msg q { quotes: '“' '”'; font-style: italic; }
+.paste-msg--ok { color: var(--green, #34d399); }
+.paste-msg--error { color: #ff6b6b; }
 .qinput-field {
     width: 100% !important;
     max-width: 280px;
@@ -697,7 +716,7 @@ option {
     line-height: 1.4;
 }
 
-/* ===== GATOREGG-NOTICE-TEMP: START (added 2026-07-30, remove after ~2026-08-13) ===== */
+/* ===== NEW-COLLEGGTIBLE NOTICE (disabled; see Run() in scripts.js)
 .gatoregg-popup {
     display: block;
     flex: 1 1 100%;
@@ -718,7 +737,7 @@ option {
 }
 .gatoregg-popup strong { color: var(--amber); }
 .gatoregg-popup[hidden] { display: none !important; }
-/* ===== GATOREGG-NOTICE-TEMP: END ===== */
+===== NEW-COLLEGGTIBLE NOTICE: END ===== */
 
 /* ── Buttons — all consistent ghost style ─────── */
 button {
@@ -856,13 +875,8 @@ tr:hover td { background: var(--surface2); }
 /* ── Collapse empty output containers ─────────── */
 #infoContainer:empty,
 #playersContainer:empty,
-#boostOrderContainer:empty,
-#optimizeOrderContainer:empty,
-#runContainer:empty,
-#run:empty,
 #resultsContainer:empty,
-#SIABSwapContainer:empty,
-#savedPlayerContainer:empty {
+#SIABSwapContainer:empty {
     display: none;
     margin: 0;
     padding: 0;
@@ -874,10 +888,6 @@ tr:hover td { background: var(--surface2); }
     display: none;
     margin: 0;
 }
-
-/* Override inline margin-top/bottom on empty containers */
-#optimizeOrderContainer:empty { margin-bottom: 0 !important; }
-#runContainer:empty { margin-top: 0 !important; }
 
 /* ── Sticky Summary Panel ─────────────────────── */
 #stickySummary {
@@ -1030,6 +1040,10 @@ tr:hover td { background: var(--surface2); }
     color: var(--text-secondary);
     font-weight: 500;
     white-space: nowrap;
+    /* Each input sits inside its label, 8px after the label text */
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .player-info input[type="text"],
@@ -1056,9 +1070,6 @@ tr:hover td { background: var(--surface2); }
 }
 .player:hover { border-color: var(--border-strong); }
 
-/* ── Optimize Order ───────────────────────────── */
-#optimizeOrderContainer { display: flex; align-items: center; gap: 10px; }
-
 /* ── Items Grid ───────────────────────────────── */
 .itemsGrid {
     display: grid;
@@ -1072,57 +1083,8 @@ tr:hover td { background: var(--surface2); }
 }
 .item { display: flex; flex-direction: column; }
 
-/* ── Legacy .controls (JS-generated content) ──── */
-/* Keep minimal so JS-generated rows still work */
-.controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-}
-/* But when .controls is combined with .field-row, use the grid layout */
-.controls.field-row {
-    display: grid;
-    grid-template-columns: 195px 1fr;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 10px;
-}
+/* Labels in the .controls rows (the contract rows hidden for New Runs) */
 .controls label { font-size: 13px; color: var(--text-secondary); font-weight: 500; }
-.controls .label2 { font-size: 12px; color: var(--text-muted); }
-.controls .label3 { font-size: 12px; color: var(--text-muted); max-width: 400px; }
-
-/* ── Legacy .control-group ───────────────────── */
-.control-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-}
-.control-group label { font-size: 13px; color: var(--text-secondary); font-weight: 500; }
-.control-group .label2 { font-size: 12px; color: var(--text-muted); }
-
-/* ── Boxed section ────────────────────────────── */
-.boxed-section {
-    border: 1px solid var(--border-strong);
-    padding: 14px;
-    border-radius: var(--radius);
-    width: fit-content;
-    max-width: 100%;
-    background: var(--surface);
-}
-.boxed-section-title {
-    text-align: center;
-    font-family: 'DM Mono', monospace;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--amber);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    margin-bottom: 10px;
-}
 
 /* ── Utility ──────────────────────────────────── */
 .hidden { display: none !important; }

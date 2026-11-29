@@ -6,12 +6,12 @@
     <title>Stone Calculator</title>
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="https://srsandbox-staabmia.netlify.app/stone-calc">
-    <link rel="stylesheet" href="stone-calc-styles.css">
+    <link rel="stylesheet" href="stone-calc-styles.css?v=2026-11-29">
     <link rel="icon" href="images/favicon.ico" type="image/x-icon">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 </head>
-<body class="dark-mode" onload="loadDataFromUrl()">
+<body class="dark-mode">
 
     <!-- Navigation -->
     <nav class="topbar">
@@ -32,7 +32,7 @@
             <div class="mode-toggle">
                 <label for="modeToggle" class="mode-label">Dark Mode</label>
                 <label class="toggle-switch">
-                    <input type="checkbox" id="modeToggle">
+                    <input type="checkbox" id="modeToggle" checked>
                     <span class="toggle-slider"></span>
                 </label>
             </div>
@@ -40,7 +40,7 @@
     </nav>
 
     <div class="notice-bar">
-        Now Includes Gatoregg Colleggtible</a>
+        Now Includes Gatoregg Colleggtible
     </div>
 
     <div class="page-wrapper">
@@ -48,7 +48,7 @@
 
             <!-- Artifact Selection -->
             <section class="card">
-                <div class="card-header collapsible" onclick="toggleArtifactCard(this)">
+                <div class="card-header collapsible" data-collapse="dropdowns">
                     
                     <h2 class="card-title">Artifact Selection</h2>
                     <span class="card-chevron">▲</span>
@@ -89,7 +89,7 @@
 
             <!-- Colleggtibles -->
             <section class="card">
-                <div class="card-header collapsible" onclick="toggleCard(this)">
+                <div class="card-header collapsible">
                     
                     <h2 class="card-title">Colleggtibles</h2>
                     <span class="card-chevron">▲</span>
@@ -165,7 +165,7 @@
 
             <!-- Parameters -->
             <section class="card" id="ParamsCardID">
-                <div class="card-header collapsible" onclick="toggleCard(this)">
+                <div class="card-header collapsible">
                     
                     <h2 class="card-title">Parameters</h2>
                     <span class="card-chevron">▲</span>
@@ -186,11 +186,12 @@
                             </span>
                         </div>
                         <span class="param-hint">e.g. +5% → 1.05</span>
-                        <!-- ===== GATOREGG-NOTICE-TEMP: START (added 2026-07-30, remove after ~2026-08-13) ===== -->
+                        <!-- ===== GATOREGG-NOTICE-TEMP: START (added 2026-07-30, remove after ~2026-08-13) =====
+                             Disabled; kept as a skeleton for the next colleggtible (see showColleggtibleNotice in scriptsStoneCalc.js)
                         <span id="gatoreggNotice" class="gatoregg-popup" hidden>
                             <strong>Gatoregg is live!</strong> This looks like the manual +5% Lay Rate workaround. Select Gatoregg from the Lay Rate colleggtible dropdown above instead, then set this field back to 1.
                         </span>
-                        <!-- ===== GATOREGG-NOTICE-TEMP: END ===== -->
+                        ===== GATOREGG-NOTICE-TEMP: END ===== -->
                     </div>
 
                     <div class="param-group" id="DeflID">
@@ -207,60 +208,16 @@
                         </div>
                     </div>
 
-                    <div class="param-group" id="ELRRowID">
-                        <span class="param-label">Egg Laying Rate</span>
-                        <div class="param-controls">
-                            <input type="number" id="ELRCurr" min="0" max="9999999999" value="10" onkeyup=enforceMinMaxDec(this)>
-                            <select id="eggUnitELR">
-                                <option value="T/min">T/min</option>
-                                <option value="q/min">q/min</option>
-                                <option value="T/hr">T/hr</option>
-                                <option value="q/hr">q/hr</option>
-                            </select>
-                            <span class="param-hint">no artifacts</span>
-                        </div>
-                    </div>
-
-                    <div class="param-group" id="SRRowID">
-                        <span class="param-label">Shipping Capacity</span>
-                        <div class="param-controls">
-                            <input type="number" id="SRCurr" min="0" max="9999999999" value="10" onkeyup=enforceMinMaxDec(this)>
-                            <select id="eggUnitSR">
-                                <option value="T/min">T/min</option>
-                                <option value="q/min">q/min</option>
-                                <option value="T/hr">T/hr</option>
-                                <option value="q/hr">q/hr</option>
-                            </select>
-                            <span class="param-hint">no artifacts</span>
-                        </div>
-                    </div>
-
-                    <div class="param-group" id="PopCurrentRowID">
-                        <label class="param-label" id="PopCurrentID">Current Population</label>
-                        <div class="param-controls">
-                            <input type="text" id="PopCurrent" value="8,000,000"
-                                   pattern="^\d{1,3}(?:,\d{3})*$"
-                                   title="e.g. 8,000,000">
-                        </div>
-                    </div>
-
-                    <div class="param-group" id="HabCapRowID">
-                        <label class="param-label" id="HabCapID">Hab Capacity</label>
-                        <div class="param-controls">
-                            <input type="text" id="HabCap" value="8,000,000"
-                                   pattern="^\d{1,3}(?:,\d{3})*$"
-                                   title="e.g. 8,000,000">
-                            <span class="param-hint">with Gusset if applicable</span>
-                        </div>
-                    </div>
-
                 </div>
             </section>
 
 
             <!-- Results -->
             <div class="results-area">
-            <table id="resultsTable"></table>
+            <table id="resultsTable">
+                <tr><th>Egg Lay Rate (q/hr)</th><th>Shipping Rate (q/hr)</th><th>Delivery Rate (q/hr)</th></tr>
+                <tr><td></td><td></td><td></td></tr>
+            </table>
 
             <h3 class="section-heading">Comments</h3>
             <div id="info2Container"></div>
@@ -286,57 +243,6 @@
             </div><!-- end results-area -->
     </div>
 
-    <script>
-    function toggleCard(header) {
-        const body = header.nextElementSibling;
-        const chevron = header.querySelector('.card-chevron');
-        const collapsed = body.classList.toggle('card-body--collapsed');
-        chevron.style.transform = collapsed ? 'rotate(180deg)' : '';
-        const key = 'card-collapsed:' + header.querySelector('.card-title').textContent.trim();
-        localStorage.setItem(key, collapsed ? '1' : '0');
-    }
-
-    // Artifact card: only collapse the dropdowns (label+image stay visible)
-    function toggleArtifactCard(header) {
-        const card = header.closest('.card');
-        const chevron = header.querySelector('.card-chevron');
-        const dropdowns = card.querySelectorAll('.arti-dropdown');
-        const labels = card.querySelectorAll('.arti-label');
-        const isCollapsed = dropdowns[0].classList.contains('arti-dropdown--hidden');
-        dropdowns.forEach(d => d.classList.toggle('arti-dropdown--hidden', !isCollapsed));
-        labels.forEach(l => l.classList.toggle('arti-dropdown--hidden', !isCollapsed));
-        chevron.style.transform = !isCollapsed ? 'rotate(180deg)' : '';
-        const key = 'card-collapsed:Artifact Selection';
-        localStorage.setItem(key, !isCollapsed ? '1' : '0');
-    }
-
-    function applyCollapsedStates() {
-        document.querySelectorAll('.card-header.collapsible').forEach(header => {
-            const titleEl = header.querySelector('.card-title');
-            const title = titleEl ? titleEl.textContent.trim() : '';
-            const key = 'card-collapsed:' + title;
-            const stored = localStorage.getItem(key);
-            if (stored === '1') {
-                if (title === 'Artifact Selection') {
-                    const card = header.closest('.card');
-                    const chevron = header.querySelector('.card-chevron');
-                    card.querySelectorAll('.arti-dropdown').forEach(d => d.classList.add('arti-dropdown--hidden'));
-                    card.querySelectorAll('.arti-label').forEach(l => l.classList.add('arti-dropdown--hidden'));
-                    chevron.style.transform = 'rotate(180deg)';
-                } else {
-                    const body = header.nextElementSibling;
-                    const chevron = header.querySelector('.card-chevron');
-                    body.classList.add('card-body--collapsed');
-                    chevron.style.transform = 'rotate(180deg)';
-                }
-            }
-        });
-    }
-
-    // Run immediately and again after everything (including external JS) has loaded
-    applyCollapsedStates();
-    window.addEventListener('load', () => setTimeout(applyCollapsedStates, 0));
-    </script>
-    <script src="scriptsStoneCalc.js"></script>
+    <script src="scriptsStoneCalc.js?v=2026-11-29"></script>
 </body>
 </html>
