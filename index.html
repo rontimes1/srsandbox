@@ -6,11 +6,11 @@
     <title>Speedrun Sandbox</title>
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="https://srsandbox-staabmia.netlify.app/">
-    <link rel="stylesheet" href="styles.css?v=2026-11-29j">
+    <link rel="stylesheet" href="styles.css?v=2026-11-30j">
     <link rel="icon" href="images/CS.ico" type="image/x-icon">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <script src="head.js?v=2026-11-29j"></script>
+    <script src="head.js?v=2026-11-30j"></script>
 </head>
 <body class="dark-mode">
 
@@ -304,7 +304,18 @@
 
             <!-- Dynamic Output Areas -->
             <div id="infoContainer"></div>
-            <div id="playersContainer"></div>
+            <!-- Players (one row per player, in boost order) -->
+            <section class="card players-card">
+                <div class="card-header collapsible" data-title="Players">
+                    <span class="card-icon">🧑‍🤝‍🧑</span>
+                    <h2 class="card-title">Players</h2>
+                    <span id="playersCount" class="card-count"></span>
+                    <span class="card-chevron">▲</span>
+                </div>
+                <div class="card-body">
+                    <div id="playersContainer"></div>
+                </div>
+            </section>
             <div id="resultsContainer"></div>
             <table id="coopTable"></table>
             <div id="SIABSwapContainer"></div>
@@ -354,7 +365,7 @@
     <!-- Floating tooltip for .info-tip--down (positioned by scripts.js) -->
     <div id="floatingTip"></div>
 
-    <script src="scripts.js?v=2026-11-29j"></script>
+    <script src="scripts.js?v=2026-11-30j"></script>
 
 </body>
 </html>

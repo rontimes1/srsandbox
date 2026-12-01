@@ -216,7 +216,7 @@ const tableColumns = [
     'sr (q/hr)',
     'Population',
     'Contr. Ratio',
-    'Pre-Boost/Time Boosting <span class="info-tip info-tip--down" data-tip="Pre-Boost: Time from coop start until the player\'s boost begins. Time Boosting: Time from boost start until the lay-rate set is swapped in, at full habs or once shipping is capped if early swap is on (or time from coop start if the swap came before boosting).">?</span>',
+    'Pre-Boost/Time Boosting <span class="info-tip info-tip--down" data-tip="Pre-Boost: Time from coop start until the player\'s first boost step. Underlined times: hover or tap to see each boost step. Time Boosting: Time from boost start until the lay-rate set is swapped in, at full habs or once shipping is capped if early swap is on (or time from coop start if the swap came before boosting).">?</span>',
     'BTV / complTime',
     'Teamwork',
     'CS'
@@ -741,6 +741,9 @@ function render() {
         if (container.children[i] !== row) container.insertBefore(row, container.children[i] || null);
         writeRow(row, player, i, newRuns);
     });
+    // Players card header: how many players there are, visible while collapsed
+    const count = document.getElementById('playersCount');
+    if (count) count.textContent = state.players.length ? `(${state.players.length})` : '';
 }
 
 // The option value (artifact name) slot j shows: '' when nothing valid is selected
@@ -831,17 +834,14 @@ function acceptCoopSize(deflectorCounts) {
     return numPlayers;
 }
 
-// "Player Information" and "Results" headings, written when the first players appear
+// "Results" heading, written when the first players appear (the players themselves
+// have their own card header)
 function showSectionHeadings() {
     const containerInfo = document.getElementById('infoContainer');
     const containerResults = document.getElementById('resultsContainer');
     document.getElementById('playersContainer').innerHTML = '';
     containerInfo.innerHTML = '';
     containerResults.innerHTML = '';
-
-    const infoHeading = document.createElement('div');
-    infoHeading.innerHTML = `<h1>Player Information`;
-    containerInfo.appendChild(infoHeading);
 
     const resultsHeading = document.createElement('div');
     resultsHeading.innerHTML = `<h1>Results`;
@@ -905,17 +905,21 @@ function showAssumptions() {
         • Avoids duplicate evaluations by tracking previously tested token vectors
         • Records every evaluated scenario along with its Contract Score
         This approach achieves near-optimal results without brute-force search.
-        Currently, this only works on fast PCs and crashes on phones. 
         `;
 
     assumptionsHTML = '<b><u>Valid for cxp-v0.2.0</u></b>' + "<br />" + 'Current Colleggtibles Assumed (If Checked): +5% Shipping, +5% Shipping, +5% IHR, +5% Layrate, +5% Layrate, +5% Hab Capacity' + "<br />"
         + '<b><u>Assumptions:</u></b> 50x tach. boost assumed prior to boost. coopSize = maxCoopSize. All players present for token farming, '
         + 'all players check in immediately when finished boosting and update artis, and check in right at completion. Offline IHR, and token farming always assumed; shiny deflectors are equipped with life stones during boosting, and quant / tach after boosting '
-        + '(these will overshoot CS predictions a bit).  ' + "<br />" + '<b><u>Boosting Assumptions(no mirror): </u></b>' + "<br />" + ' < 2 token or > 12 tokens = 50x tach, '
+        + '(these will overshoot CS predictions a bit).  ' + "<br />" + '<b><u>Boosting Assumptions: </u></b>'
+        + "<br />" + 'Players boost one at a time, in boost order. Each player boosts in steps as their tokens arrive: '
+        + "<br />" + '1 token: at 1 · 2 tokens: at 2 · 3 tokens: at 2, then 3 · 4–7 tokens: 4, then every token · 8–11 tokens: 4, 8, then every token · 12 tokens: 4, then 12. '
+        + "<br />" + 'The next player starts once the one before has had all their tokens, or has reached max habs (then their leftover tokens go to the next player). '
+        + "<br />" + '<b>Example:</b> 6 tokens = 1040x at 4 tokens, 2060x at 5, 4080x at 6.'
+        + "<br />" + 'Boost at each token count (no mirror): 0 or > 12 tokens = 50x tach, '
         + '1 token = (40x tach)(2x beacon), 2 token = 140x tach, ' + "<br />" + '3 token = (130x tach) (2x beacon), 4 token = 1040x tach, '
         + "<br />" + '5 token = (1030x tach) (2x beacon), 6 token = (1020x tach) (4x beacon), ' + "<br />" + '7 token = (1010x tach) (6x beacon), 8 token = (1030x tach) (10x beacon), '
         + "<br />" + '9 token = (1020x tach) (12x beacon), 10 token = (1010x tach) (14x beacon), ' + "<br />" + '11 token = (1000x tach) (16x beacon), 12 token = (1030x tach) (50x beacon) '
-        + "<br />" + '<b>Example:</b> If (Mirror is checked &amp; tokens=9) then 1020x tach + 10x beacon + mirror is assumed.'
+        + "<br />" + '<b>Mirror:</b> the first token goes to the mirror, then the steps of one token fewer. Example: Mirror checked &amp; tokens=9 → 1040x at 5 tokens, then (1030x tach) (10x beacon) at 9.'
         + "<br />" + '<b><u>Assumptions with SIAB in Boosted Arti Set:</u></b>'
         + "<br />" + 'SIAB is switched at designated time to a legendary in the same slot. This does assume that if gusset is swapped in, chickens are immediately maxed which will overshoot projections a bit. It also assumes there is only 1 swap time. That is, in old runs, if 1 player is using T4L SIAB and another T4E SIAB, the T4E will want to keep theirs in for longer in a real coop, '
         + 'but the simulation will switch theirs when it is optimal for the T4L player'
@@ -1158,9 +1162,29 @@ function buildSimConfig(state) {
         btvTarget: parseFloat(st.btvTarget),
         newRuns: st.newRuns,
         giftMultiplier: st.generousGifts ? 2 : 1,
-        earlySwap: st.earlySwap
+        earlySwap: st.earlySwap,
+        engine: simEngine,
+        // Boost in stages as tokens arrive. The test harness can turn it off
+        // (window.stagedBoostsOverride = false) to compare with the baseline exactly.
+        stagedBoosts: window.stagedBoostsOverride !== false
     };
 }
+
+// Which simulation engine runs: 'event' (event engine, the default) or 'second' (the
+// original one-second loop, kept as a reference). Add ?engine=second to the page
+// address to use the loop; not part of share links. The test harness sets
+// window.simEngineOverride before the page loads.
+// TODO (2026-12-30): remove the ?engine=second page option (the URL check below and the
+// "&engine=" kept in updateUrlWithBase64). Keep simEngineOverride for the test harness.
+const DEFAULT_SIM_ENGINE = 'event';
+let simEngine = (() => {
+    const pick = value => (value === 'event' || value === 'second') ? value : null;
+    try {
+        return pick(window.simEngineOverride)
+            || pick(new URLSearchParams(location.search).get('engine'))
+            || DEFAULT_SIM_ENGINE;
+    } catch (e) { return DEFAULT_SIM_ENGINE; }
+})();
 
 // The artifact in slot j of a player, looked up by name in that slot's item list
 // (null when the slot holds nothing valid)
@@ -1463,11 +1487,15 @@ function runSimulation(players, simConfig) {
     if (simConfig.earlySwap) {
         players.forEach(player => player.updateSwapTarget());
     }
+    resetBoostPlans(players, simConfig);
+
+    // One-second loop or event engine
+    const stepSim = simConfig.engine === 'event' ? simUpdateRateEvent : simUpdateRate;
 
     // Simulate CRT if first player is creator
     if (players[0].flags.isCreator) {
         if (simState.t_elapsed < joinDelay)
-            simState = simUpdateRate(players, simConfig, simState, coopResult, joinDelay, true);
+            simState = stepSim(players, simConfig, simState, coopResult, joinDelay, true);
     } else { // else, just update creator's BTV, and propagate t_elapsed to joinDelay
         players.forEach(player => {
             if (player.flags.isCreator) {
@@ -1478,7 +1506,7 @@ function runSimulation(players, simConfig) {
     }
 
     // Simulate token farming stage until steady state is reached (all Max Habs)
-    simState = simUpdateRate(players, simConfig, simState, coopResult, duration, false);
+    simState = stepSim(players, simConfig, simState, coopResult, duration, false);
     // Unpack simstate for now. todo: refactor renderResults()
 
 
@@ -1678,11 +1706,13 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, inJoin
         coopResult.totalDeflectorPercent = 0;
         updateOtherDeflector = false;
         players.forEach(player => {
+            // A non-creator waiting out the join delay isn't settled either: the join-delay
+            // phase runs until the delay ends, not until the creators' habs are full
+            if (!player.isSettled()) numNotMaxHabs++;
             if (!player.isSettled() && (!inJoinDelay || player.flags.isCreator)) {
                 const prevChickens = player.stats.chickens;
                 player.updateChickens();
                 if (earlySwap) player.capAtSwapTarget(prevChickens);
-                numNotMaxHabs++;
 
                 if (player.flags.swapped) {
                     // Already on the lay-rate set but not yet shipping-capped
@@ -1727,24 +1757,19 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, inJoin
 
         // Assume average drop rate of tokens
         totalTokens = Math.floor(t_elapsed * numPlayers / timeToTokenGift) * giftMultiplier;
-        totalTokens += Math.floor(t_elapsed / tokenTimer) + Math.floor((t_elapsed - joinDelay) / tokenTimer) * (numPlayers - 1); // Add Timer tokens
+        totalTokens += Math.floor(t_elapsed / tokenTimer) + Math.floor(Math.max(t_elapsed - joinDelay, 0) / tokenTimer) * (numPlayers - 1); // Add Timer tokens
 
-        // Check if next user can boost
+        // Boost stages that can go now. With staged boosts off this keeps the loop's
+        // original one boost per second, so it matches the baseline exactly.
         if (!allBoosting) {
-            const nextPlayer = players[numBoosting];
-            if (!inJoinDelay || nextPlayer.flags.isCreator) {
-                if (nextPlayer.isSettled()) {
-                    // Already at max habs (or shipping-capped) — skip without spending tokens
-                    nextPlayer.stats.timeToBoost = duration; // optional: record when this was noted
-                    numBoosting++;
-                } else if (nextPlayer.tokens <= (totalTokens - tokensUsed)) {
-                    players = playerBoosting(players, numBoosting);
-                    tokensUsed += players[numBoosting].tokens;
-                    players[numBoosting].stats.timeToBoost = t_elapsed;
-                    numBoosting++;
-                }
-            }
-            allBoosting = numBoosting === players.length;
+            const boost = { tokensUsed, numBoosting, allBoosting };
+            fireBoostStages(players, boost, t_elapsed, {
+                isActive: player => !inJoinDelay || player.flags.isCreator,
+                canAfford: cost => cost <= totalTokens - boost.tokensUsed,
+                duration,
+                maxEvents: simConfig.stagedBoosts === false ? 1 : Infinity
+            });
+            ({ tokensUsed, numBoosting, allBoosting } = boost);
         }
 
         // Update eggsDelivered
@@ -1757,6 +1782,250 @@ function simUpdateRate(players, simConfig, simState, coopResult, simTime, inJoin
 
 
         t_elapsed += updateRate;
+    }
+
+    return {
+        t_elapsed,
+        updateRate,
+        eggsDelivered,
+        tokensUsed,
+        numBoosting,
+        allBoosting,
+        allMaxHabs
+    }
+}
+
+// ─── EVENT ENGINE ────────────────────────────────────────────────────────────
+// Same model as simUpdateRate, but instead of stepping one second at a time it
+// jumps straight to the next thing that happens (a player's habs fill, the next
+// player in boost order can afford to boost, or the egg target is reached) and
+// works out the eggs in between exactly. With early swap on, reaching the
+// swap target is an event too.
+
+// Eggs one hatching player delivers over dt seconds. Lay rate grows linearly
+// with chickens (c0 + g·t) until it reaches the shipping rate or habs fill.
+//   c0: chickens now, g: chickens/second, maxC: hab space,
+//   K: eggs/hour per chicken, baseShip: shipping rate (eggs/hour)
+function eggsOverInterval(c0, g, maxC, K, baseShip, dt) {
+    if (dt <= 0) return 0;
+    if (g <= 0 || c0 >= maxC) return dt * Math.min(c0 * K, baseShip) / 3600;
+
+    const tFull = Math.min((maxC - c0) / g, dt);              // stop growing when habs fill
+    const tCapped = baseShip > 0 ? (baseShip / K - c0) / g : Infinity; // lay rate reaches shipping
+
+    if (tCapped <= 0) return dt * baseShip / 3600;            // already shipping-capped
+    if (tCapped >= tFull) {                                   // lay-limited while growing
+        let eggs = K * (c0 * tFull + 0.5 * g * tFull * tFull) / 3600;
+        if (tFull < dt) eggs += (dt - tFull) * Math.min(maxC * K, baseShip) / 3600;
+        return eggs;
+    }
+    // Lay-limited until tCapped, shipping-capped after
+    return K * (c0 * tCapped + 0.5 * g * tCapped * tCapped) / 3600 + (dt - tCapped) * baseShip / 3600;
+}
+
+// Eggs a player already on the lay-rate set delivers over dt seconds while still
+// hatching (early swap, before shipping caps). The stones are re-split for every
+// chicken count, so delivery is piecewise linear in chickens; its kinks are where
+// lay rate meets shipping rate for some split, i.e. at chickens
+// (shipping / lay per chicken) · 1.05^m. Between kinks the trapezoid rule is exact.
+function laySetEggsOverInterval(player, g, dt) {
+    const c0 = player.stats.chickens;
+    const delivery = c => player.calcLaySetRates(c).deliveryRate;
+    if (dt <= 0) return 0;
+    if (g <= 0) return dt * delivery(c0) / 3600;
+    const c1 = c0 + g * dt;
+
+    let layPerChicken = player.rates.baseLayRate * (1 + player.stats.otherDeflectorPercent / 100);
+    let shipRate = player.rates.baseShipRate;
+    let slots = 0;
+    for (let i = 0; i < 4; i++) {
+        const a = player.artifacts[i];
+        layPerChicken *= a.layRateMult;
+        shipRate *= a.shipRateMult;
+        slots += a.slots;
+    }
+    const points = [c0, c1];
+    if (layPerChicken > 0) {
+        for (let m = -slots; m <= slots; m++) {
+            const c = shipRate / layPerChicken * Math.pow(1.05, m);
+            if (c > c0 && c < c1) points.push(c);
+        }
+    }
+    points.sort((a, b) => a - b);
+    let eggs = 0;
+    for (let i = 1; i < points.length; i++) {
+        eggs += (points[i] - points[i - 1]) / g * (delivery(points[i - 1]) + delivery(points[i])) / 2 / 3600;
+    }
+    return eggs;
+}
+
+// Time the n-th coop token arrives (n counted from 1), or Infinity if not
+// before the deadline. Tokens come from three steady streams, matching the
+// one-second loop's formula:
+//   gifts:       giftMultiplier tokens every timeToTokenGift / numPlayers
+//   timer:       1 token every tokenTimer (the first player)
+//   join timer:  numPlayers - 1 tokens every tokenTimer, starting after the join delay
+// The arrival times are kept on simConfig and only extended as far as needed,
+// so the optimizer's many runs on one simConfig share them.
+function tokenArrivalTime(simConfig, n) {
+    if (n <= 0) return 0;
+    const { numPlayers, timeToTokenGift, giftMultiplier, tokenTimer, joinDelay, duration } = simConfig;
+    if (timeToTokenGift === 0) return 0;              // live formula: unlimited gifts
+    if (!(timeToTokenGift > 0) || !(tokenTimer > 0)) return Infinity; // NaN etc.: never boost
+
+    const key = [numPlayers, timeToTokenGift, giftMultiplier, tokenTimer, joinDelay, duration].join();
+    let table = simConfig.tokenArrivals;
+    if (!table || table.key !== key) {
+        table = simConfig.tokenArrivals = { key, times: [], gifts: 0, timers: 0, joinTimers: 0, done: false };
+    }
+    const joinStart = Math.max(joinDelay, 0) || 0;
+    while (table.times.length < n && !table.done) {
+        const nextGift = (table.gifts + 1) * timeToTokenGift / numPlayers;
+        const nextTimer = (table.timers + 1) * tokenTimer;
+        const nextJoin = numPlayers > 1 ? joinStart + (table.joinTimers + 1) * tokenTimer : Infinity;
+        const t = Math.min(nextGift, nextTimer, nextJoin);
+        if (t > duration) { table.done = true; break; }
+        let count = 0;
+        if (nextGift === t) { table.gifts++; count += giftMultiplier; }
+        if (nextTimer === t) { table.timers++; count += 1; }
+        if (nextJoin === t) { table.joinTimers++; count += numPlayers - 1; }
+        for (let i = 0; i < count; i++) table.times.push(t);
+    }
+    return n <= table.times.length ? table.times[n - 1] : Infinity;
+}
+
+function simUpdateRateEvent(players, simConfig, simState, coopResult, simTime, inJoinDelay) {
+    const { duration, targetEggs, newRuns } = simConfig;
+    const earlySwap = !!simConfig.earlySwap;
+    let { t_elapsed, updateRate, tokensUsed, numBoosting, allBoosting, allMaxHabs } = simState;
+
+    // During the join delay only creators play; everyone else just waits.
+    const isActive = player => !inJoinDelay || player.flags.isCreator;
+    const hatchRate = player => player.rates.ihr * 12 * player.stats.boostMult / 60; // chickens/s
+    const isHatching = player => isActive(player) && !player.isSettled();
+    // Eggs a player delivers over the next dt seconds, without changing anything
+    const eggsOver = (player, dt) => {
+        if (!isHatching(player)) return dt * player.rates.deliveryRate / 3600;
+        if (player.flags.swapped) return laySetEggsOverInterval(player, hatchRate(player), dt);
+        return eggsOverInterval(player.stats.chickens, hatchRate(player), player.stats.maxChickens,
+            332640 * (1 + player.stats.otherDeflectorPercent / 100), player.rates.baseShipRate, dt);
+    };
+    const coopEggsOver = dt => players.reduce((sum, p) => isActive(p) ? sum + eggsOver(p, dt) : sum, 0);
+    const coopEggs = () => players.reduce((sum, p) => isActive(p) ? sum + p.stats.eggsDelivered : sum, 0);
+    // Chickens a hatching player is heading for: full habs, or with early swap the
+    // swap target (enough chickens for the lay-rate set to cap shipping)
+    const targetChickens = player => earlySwap && player.stats.chickens < player.stats.chickensNeeded
+        ? Math.min(player.stats.chickensNeeded, player.stats.maxChickens)
+        : player.stats.maxChickens;
+    const targetTime = player => {
+        const g = hatchRate(player);
+        return g > 0 ? t_elapsed + (targetChickens(player) - player.stats.chickens) / g : Infinity;
+    };
+    const sumDeflector = () => players.reduce((sum, p) => sum + p.stats.deflectorPercent, 0);
+
+    // Fire every boost stage that can go now
+    function boostWhoCan() {
+        if (allBoosting) return;
+        const boost = { tokensUsed, numBoosting, allBoosting };
+        fireBoostStages(players, boost, t_elapsed, {
+            isActive,
+            canAfford: cost => tokenArrivalTime(simConfig, boost.tokensUsed + cost) <= t_elapsed,
+            duration
+        });
+        ({ tokensUsed, numBoosting, allBoosting } = boost);
+    }
+
+    // Move everyone forward to time tEvent
+    function advanceTo(tEvent) {
+        const dt = tEvent - t_elapsed;
+        players.forEach(player => {
+            if (isHatching(player)) {
+                const target = targetChickens(player);
+                const reached = targetTime(player) <= tEvent + 1e-9;
+                player.stats.eggsDelivered += eggsOver(player, dt);
+                player.stats.chickens = reached
+                    ? target
+                    : Math.min(player.stats.chickens + hatchRate(player) * dt, target);
+                if (player.stats.chickens >= player.stats.maxChickens) player.flags.maxHab = true;
+                if (player.flags.swapped) {
+                    // On the lay-rate set but not yet shipping-capped: stones re-split
+                    player.applyRates(player.calcLaySetRates(player.stats.chickens));
+                } else {
+                    player.updateDeliveryRate();
+                }
+            } else {
+                player.updateEggsDelivered(dt);
+            }
+            player.updateBTV(dt, newRuns);
+        });
+        t_elapsed = tEvent;
+
+        // Habs full (or swap target reached): swap to the lay-rate set. That changes
+        // the coop deflector, so everyone's rates and swap targets move, which can
+        // put someone else past their new target: repeat until nothing changes.
+        let swapped = true;
+        while (swapped) {
+            swapped = false;
+            players.forEach(player => {
+                if (!isActive(player) || player.flags.swapped) return;
+                if (player.flags.maxHab || (earlySwap && player.stats.chickens >= player.stats.chickensNeeded)) {
+                    player.swapToLaySet(t_elapsed, duration);
+                    swapped = true;
+                }
+            });
+            if (!swapped) break;
+            coopResult.totalDeflectorPercent = sumDeflector();
+            players.forEach(player => {
+                player.stats.otherDeflectorPercent = coopResult.totalDeflectorPercent - player.stats.deflectorPercent;
+            });
+            players.forEach((player, index) => {
+                if (isActive(player)) {
+                    calcRate(index, player.stats.chickens, players);
+                    player.rates.deliveryRate = Math.min(player.rates.layRate, player.rates.shipRate);
+                }
+                // Still hatching on the IHR set: same delivery formula as while advancing
+                if (isActive(player) && !player.flags.swapped) player.updateDeliveryRate();
+            });
+            if (earlySwap) players.forEach(player => player.updateSwapTarget());
+        }
+    }
+
+    coopResult.totalDeflectorPercent = sumDeflector();
+    let eggsDelivered = coopEggs();
+    boostWhoCan();
+    allMaxHabs = players.every(p => p.isSettled());
+
+    while (eggsDelivered < targetEggs && t_elapsed < simTime && !allMaxHabs) {
+        // Next event: someone's habs fill (or swap target), the next boost stage, or the deadline
+        let tEvent = simTime;
+        players.forEach(player => {
+            if (isHatching(player)) tEvent = Math.min(tEvent, targetTime(player));
+        });
+        // The soonest any waiting boost stage has its tokens
+        if (!allBoosting) {
+            boostCandidates(players, isActive).forEach(player => {
+                if (player.isSettled()) return;
+                const tBoost = tokenArrivalTime(simConfig, tokensUsed + nextStageCost(player));
+                if (tBoost > t_elapsed) tEvent = Math.min(tEvent, tBoost);
+            });
+        }
+
+        // ...unless the egg target comes first: find exactly when (bisection)
+        const eggsNeeded = targetEggs - eggsDelivered;
+        if (coopEggsOver(tEvent - t_elapsed) >= eggsNeeded) {
+            let lo = 0, hi = tEvent - t_elapsed;
+            for (let i = 0; i < 52; i++) {
+                const mid = (lo + hi) / 2;
+                if (coopEggsOver(mid) < eggsNeeded) lo = mid; else hi = mid;
+            }
+            tEvent = t_elapsed + hi;
+        }
+
+        if (!(tEvent > t_elapsed)) break; // nothing left that can move time forward
+        advanceTo(tEvent);
+        eggsDelivered = coopEggs();
+        boostWhoCan();
+        allMaxHabs = players.every(p => p.isSettled());
     }
 
     return {
@@ -1865,6 +2134,19 @@ function escapeHTML(text) {
     })[c]);
 }
 
+// A player's boost steps, one per line ("1040x IHR at 26min, 0s"), for players who boosted in
+// more than one step or whose habs filled before their last step. '' otherwise.
+function boostStepsTip(player) {
+    const plan = player.boostPlan;
+    if (!plan || plan.fired.length === 0) return '';
+    if (plan.fired.length === 1 && plan.skipped.length === 0) return '';
+    const lines = plan.fired.map(step => `${step.mult}x IHR at ${secondsToString(step.t)}`);
+    if (plan.skipped.length) {
+        lines.push(`${plan.stopReason} at ${secondsToString(plan.stoppedAt)}: ${plan.skipped.map(m => m + 'x IHR').join(', ')} skipped`);
+    }
+    return lines.join('\n');
+}
+
 // Icons used in the results table
 const ICON_BASE = 'https://staabass.netlify.app/images/';
 function icon(file, alt, width = 15) {
@@ -1951,13 +2233,17 @@ function fillPlayerRow(row, player, { simConfig, completionTime, siabActive, sia
     // ELR, SR (with stone counts), then population
     cells[cnt++].innerHTML = formatRateCells(sets, 'layRate', 'shipRate', 'numTach', ICONS.tachyon);
     cells[cnt++].innerHTML = formatRateCells(sets, 'shipRate', 'layRate', 'numQuant', ICONS.quantum);
-    cells[cnt++].innerHTML = sets.map(set => commafy(set.stats.chickens)).join('<br>') + earlySwapHabNote(player);
+    cells[cnt++].innerHTML = sets.map(set => commafy(Math.floor(set.stats.chickens))).join('<br>') + earlySwapHabNote(player);
 
     // Contribution ratio
     cells[cnt++].textContent = (Math.round(player.stats.contributionRatio * 1e3) / 1e3).toString();
-    // Time to boost / time boosting
-    cells[cnt++].innerHTML = (player.stats.timeToBoost === simConfig.duration ? "N/A" : secondsToString(player.stats.timeToBoost))
+    // Time to boost (first boost step) / time boosting, with each step on hover or tap
+    const boostTimes = (player.stats.timeToBoost === simConfig.duration ? "N/A" : secondsToString(player.stats.timeToBoost))
         + "<br>" + secondsToString(player.stats.boostingTime);
+    const stepsTip = boostStepsTip(player);
+    cells[cnt++].innerHTML = stepsTip
+        ? `<span class="step-tip info-tip--down" data-tip="${escapeHTML(stepsTip)}">${boostTimes}</span>`
+        : boostTimes;
     // BTV
     writeBTVCell(cells[cnt++], player, isSP, completionTime);
     // Teamwork
@@ -2239,6 +2525,7 @@ function commafy(num) {
 
 function secondsToString(sec) {
     let days, hours, minutes, seconds, pday, phr, str;
+    sec = Math.round(sec); // whole seconds first, so 59.6 s reads "1min, 0s", not "60s"
     days = Math.floor(sec / 3600 / 24);
     sec %= 3600 * 24;
     hours = Math.floor(sec / 3600);
@@ -2353,11 +2640,117 @@ function getSIABPercent(player) {
     return siabPercent;
 }
 
-function playerBoosting(players, index) {
-    let offset;
-    offset = players[index].flags.needsMirror ? 1 : 0;
-    players[index].stats.boostMult = calcBoostMult(players[index].tokens - offset);
-    return players;
+// ─── BOOSTING ───────────────────────────────────────────────────────────────
+// A player boosts in stages as their tokens come in, like in a real coop. Each stage
+// says how many of the player's tokens are spent once it fires, and the boost
+// multiplier from then on (calcBoostMult of the boost tokens so far):
+//   1 token:     1
+//   2 tokens:    2 (no step at 1)
+//   3 tokens:    2, 3
+//   4–7 tokens:  4, then every token up to 7
+//   8–11 tokens: 4, 8, then every token up to 11
+//   12 tokens:   4, 12
+// 0 tokens is one stage that spends nothing (the free 50x every player starts with).
+// With the mirror, the first token goes to the mirror: the stages are those of one token
+// fewer, each spending one extra token.
+// With staged boosts off (staged = false) the player boosts once with all their tokens.
+function boostStages(player, staged) {
+    const total = player.tokens;
+    const mirror = player.flags.needsMirror ? Math.min(1, total) : 0;
+    const boostTokens = total - mirror;
+    let steps;
+    if (!staged || !(boostTokens > 0 && boostTokens <= 12)) steps = [boostTokens]; // (also a broken token count: never fires)
+    else if (boostTokens <= 2) steps = [boostTokens];
+    else if (boostTokens === 3) steps = [2, 3];
+    else if (boostTokens <= 7) steps = range(4, boostTokens);
+    else if (boostTokens <= 11) steps = [4, ...range(8, boostTokens)];
+    else steps = [4, 12];
+    return steps.map(k => ({ spent: mirror + k, mult: calcBoostMult(k) }));
+}
+
+function range(from, to) {
+    const out = [];
+    for (let i = from; i <= to; i++) out.push(i);
+    return out;
+}
+
+// Before a run: every player's stages, none fired yet
+function resetBoostPlans(players, simConfig) {
+    players.forEach(player => {
+        player.boostPlan = {
+            stages: boostStages(player, simConfig.stagedBoosts !== false),
+            next: 0,
+            fired: [],      // { t, mult } for each step that went off, shown in the results table
+            skipped: [],    // multipliers of steps dropped because habs filled first
+            stoppedAt: null, // when that happened
+            stopReason: ''   // 'Habs full', or 'Shipping capped' (early swap)
+        };
+    });
+}
+
+const boostDone = player => player.boostPlan.next >= player.boostPlan.stages.length;
+
+// Tokens the player's next stage still needs
+function nextStageCost(player) {
+    const { stages, next } = player.boostPlan;
+    return stages[next].spent - (next > 0 ? stages[next - 1].spent : 0);
+}
+
+// The player whose next stage is up: the first in boost order with stages left.
+// Players boost one at a time: the next player starts only once the one before has
+// fired all their stages, or reached max habs partway through (which ends their
+// stages). During the join delay only creators can act, so a non-creator in line
+// holds up everyone after them.
+function boostCandidates(players, isActive) {
+    const player = players.find(p => !boostDone(p));
+    return player && isActive(player) ? [player] : [];
+}
+
+// Fires every boost stage that can go now. canAfford(cost) says whether the coop has
+// that many unspent tokens. A settled player (habs full) stops: one who hasn't started
+// is skipped without spending tokens, one partway through spends no more, and the next
+// player takes over. maxEvents limits how many stages fire (the one-second loop allows
+// one per second with staged boosts off, as it always did).
+function fireBoostStages(players, boost, t, { isActive, canAfford, duration, maxEvents = Infinity }) {
+    let fired = 0;
+    let again = true;
+    while (again && fired < maxEvents) {
+        again = false;
+        for (const player of boostCandidates(players, isActive)) {
+            const plan = player.boostPlan;
+            const starting = plan.next === 0;
+            if (player.isSettled()) {
+                if (!starting) {
+                    plan.skipped = plan.stages.slice(plan.next).map(stage => stage.mult);
+                    plan.stoppedAt = t;
+                    plan.stopReason = player.flags.maxHab ? 'Habs full' : 'Shipping capped';
+                }
+                plan.next = plan.stages.length;
+                if (starting) {
+                    player.stats.timeToBoost = duration; // never boosted
+                    boost.numBoosting++;
+                    fired++;
+                }
+                // Next player's turn (stopping partway costs no event)
+                again = true;
+                break;
+            }
+            const cost = nextStageCost(player);
+            if (!canAfford(cost)) continue;
+            boost.tokensUsed += cost;
+            player.stats.boostMult = plan.stages[plan.next].mult;
+            plan.fired.push({ t, mult: plan.stages[plan.next].mult });
+            if (starting) {
+                player.stats.timeToBoost = t;
+                boost.numBoosting++;
+            }
+            plan.next++;
+            fired++;
+            again = true;
+            break;
+        }
+    }
+    boost.allBoosting = players.every(boostDone);
 }
 
 function convertUnits(parameter, units) {
@@ -3130,6 +3523,9 @@ function updateUrlWithBase64(base64Data) {
         const coopEncoded = btoa(encodeURIComponent(coopNameFromURL)).replace(/=+$/, '');
         newUrl += `&c=${coopEncoded}`;
     }
+    // Keep a non-default engine choice on reload (not part of the share link).
+    // TODO (2026-12-30): remove along with the ?engine=second page option (see simEngine).
+    if (simEngine !== DEFAULT_SIM_ENGINE && !window.simEngineOverride) newUrl += `&engine=${simEngine}`;
 
     window.history.replaceState({}, '', newUrl);
 
@@ -4410,19 +4806,25 @@ document.getElementById("copyScenarioBtn").addEventListener("click", async () =>
 
 document.addEventListener("input", hideScenarioOutput);
 document.addEventListener("change", hideScenarioOutput);
+// Largest coop the token optimizer will run on. No limit for now, while it's timed on
+// phones with the event engine (it was 20 with the one-second loop).
+const OPTIMIZER_MAX_PLAYERS = Infinity;
+
 async function optimizeTokens(meanFlag) {
     const simConfig = buildSimConfig(state);
     simConfig.skipUrlUpdate = true;
 
-    if (simConfig.numPlayers > 20) {
+    if (simConfig.numPlayers > OPTIMIZER_MAX_PLAYERS) {
         const textarea = document.getElementById("scenarioOutput");
-        textarea.value = `Sorry, Optimization only available for size 20 or less`;
+        textarea.value = `Sorry, Optimization only available for size ${OPTIMIZER_MAX_PLAYERS} or less`;
         textarea.style.display = "block";
         document.getElementById("scenarioHtmlOutput").innerHTML = "";
         document.getElementById('scenarioOutputContainer').classList.remove("hidden");
         return;
     }
     const basePlayers = buildPlayersFromState(state, simConfig);
+
+    const startTime = performance.now();
 
     // Every token combination tried in this run, with its CS
     const sweepResults = [];
@@ -4503,7 +4905,14 @@ async function optimizeTokens(meanFlag) {
 
     if (sweepResults.length === 0) return;
 
-    showOptimizerResults({ meanFlag, sweepResults });
+    showOptimizerResults({ meanFlag, sweepResults, elapsedMs: performance.now() - startTime, evalCount });
+}
+
+// "1.3 s" under a minute, "2 min 5 s" after
+function formatDuration(ms) {
+    const sec = ms / 1000;
+    if (sec < 60) return `${sec.toFixed(1)} s`;
+    return `${Math.floor(sec / 60)} min ${Math.round(sec % 60)} s`;
 }
 
 
@@ -4618,7 +5027,7 @@ const frontLoadedSlots = (depth, N) => (1 + depth < N ? [1 + depth] : null);
 const backLoadedSlots = (depth, N) => (N - 1 - depth > 0 ? [N - 1 - depth] : null);
 const symmetricSlots = (depth, N) => (1 + depth < N - 1 - depth ? [1 + depth, N - 1 - depth] : null);
 
-function showOptimizerResults({ meanFlag, sweepResults }) {
+function showOptimizerResults({ meanFlag, sweepResults, elapsedMs, evalCount }) {
     const container = document.getElementById("scenarioOutputContainer");
     const textarea = document.getElementById("scenarioOutput");
     const htmlOut = document.getElementById("scenarioHtmlOutput");
@@ -4643,6 +5052,7 @@ function showOptimizerResults({ meanFlag, sweepResults }) {
     pre.style.margin = "0";
     pre.appendChild(document.createTextNode(headerText));
     pre.appendChild(document.createTextNode("\n"));
+    pre.appendChild(document.createTextNode(`Completed in ${formatDuration(elapsedMs)} (${evalCount} scenarios)\n`));
 
     // Best result link
     const bestLine = document.createElement("a");
@@ -4896,34 +5306,54 @@ document.addEventListener('keyup', e => {
     if (saveBtn) saveBtn.addEventListener('click', () => setTimeout(refreshSummary, 100));
 })();
 
-// Floating tooltip for .info-tip--down (escapes table overflow)
+// Floating tooltip for .info-tip--down (escapes table overflow). With a mouse it shows on
+// hover; on a touch screen a tap shows it and a second tap (or a tap anywhere else) hides it.
 (function () {
     const tip = document.getElementById('floatingTip');
+    let lastPointer = 'mouse';
+    let shownFor = null;
 
     function positionTip(e) {
         const pad = 12;
         let x = e.clientX + pad;
         let y = e.clientY + pad;
-        if (x + 220 > window.innerWidth) x = e.clientX - 220 - pad;
+        if (x + 220 > window.innerWidth) x = Math.max(pad, e.clientX - 220 - pad);
         if (y + tip.offsetHeight > window.innerHeight) y = e.clientY - tip.offsetHeight - pad;
         tip.style.left = x + 'px';
         tip.style.top  = y + 'px';
     }
+    function show(el, e) {
+        tip.textContent = el.dataset.tip;
+        tip.classList.add('visible');
+        shownFor = el;
+        positionTip(e);
+    }
+    function hide() {
+        tip.classList.remove('visible');
+        shownFor = null;
+    }
+
+    // Touch taps also send mouse events; remember what the last pointer was so they're ignored
+    document.addEventListener('pointerdown', function (e) { lastPointer = e.pointerType || 'mouse'; }, true);
 
     // Use delegation so it works for dynamically generated elements (e.g. mean CS header)
     document.addEventListener('mouseover', function (e) {
+        if (lastPointer === 'touch') return;
         const el = e.target.closest('.info-tip--down');
-        if (!el) return;
-        tip.textContent = el.dataset.tip;
-        tip.classList.add('visible');
-        positionTip(e);
+        if (el) show(el, e);
     });
     document.addEventListener('mousemove', function (e) {
-        if (tip.classList.contains('visible')) positionTip(e);
+        if (lastPointer !== 'touch' && tip.classList.contains('visible')) positionTip(e);
     });
     document.addEventListener('mouseout', function (e) {
+        if (lastPointer === 'touch') return;
+        if (e.target.closest('.info-tip--down')) hide();
+    });
+    document.addEventListener('click', function (e) {
+        if (lastPointer !== 'touch') return;
         const el = e.target.closest('.info-tip--down');
-        if (el) tip.classList.remove('visible');
+        if (el && el !== shownFor) show(el, e);
+        else hide();
     });
 })();
 

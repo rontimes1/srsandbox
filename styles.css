@@ -285,7 +285,7 @@ body {
 
 /* Player generation and everything after spans full width */
 .card:nth-of-type(3),
-#infoContainer, #playersContainer,
+#infoContainer, .players-card,
 #resultsContainer, #coopTable, #SIABSwapContainer,
 .btv-row, #saveReference, #playersTable,
 .button-row, #info2Container, .scenario-output-wrapper {
@@ -392,6 +392,15 @@ body {
     display: inline-block;
 }
 
+/* Players card: hidden until there are players; the count sits next to the title */
+.players-card:has(#playersContainer:empty) { display: none; }
+.card-count {
+    margin-left: 8px;
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
 .card-body--collapsed {
     display: none !important;
 }
@@ -496,6 +505,14 @@ body {
     text-align: left;
 }
 #floatingTip.visible { opacity: 1; }
+#floatingTip { white-space: pre-line; } /* one boost step per line */
+
+/* Pre-Boost cell with more than one boost step: hover (or tap) shows the steps */
+.step-tip {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+    cursor: help;
+}
 
 /* ── Inputs ───────────────────────────────────── */
 input[type="number"],
@@ -1156,4 +1173,11 @@ tr:hover td { background: var(--surface2); }
     .dropdown-content {
         min-width: 160px;
     }
+}
+
+/* Stone, token and CR icons in the results table: centred on the number beside them */
+#playersTable td img {
+    vertical-align: middle;
+    position: relative;
+    top: -1px;
 }
