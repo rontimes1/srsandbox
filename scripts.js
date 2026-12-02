@@ -4123,6 +4123,8 @@ function applyQuickSIABInput() {
 //   a number up to 12        tokens ("staabmia 5"; "4+" counts as 4)
 //   a number of 13 or more   #TE ("staabmia 114 :epic:")
 //   0 next to a token count  0 #TE ("newbie 0 6" = 0 TE, 6 tokens; a 0 on its own is tokens)
+//   #TE with a rarity letter #TE and that deflector ("staabmia 144L" = 144 TE, T4L defl.;
+//                            "staab 122E" = 122 TE, T4E defl.)
 //   one 4-letter code        boosted set rarities: deflector, metronome, compass, gusset
 //                            ("CCRE" = T4C defl., T4C metro, T4R compass, T4E gusset)
 //   two 4-letter codes       IHR set (deflector, SIAB, monocle, chalice), then boosted set
@@ -4134,7 +4136,8 @@ function applyQuickSIABInput() {
 // The name is one run of words (before or after the numbers and codes, not split by them);
 // a name with a number in it goes in quotes ("staabmia 3"), or its number is read as tokens
 // or #TE. Separators between the parts ("Ren — 4", "Ren | 4", "Ren: 4") are skipped (a
-// hyphen inside a word, as in Jean-Luc, is kept). '@' and ordinary emoji (🪑 🦋 🏴‍☠️) are ignored. Anything a line doesn't give is
+// hyphen inside a word, as in Jean-Luc, is kept). Brackets are ignored ("staabmia (144 LLLL)" reads as
+// "staabmia 144 LLLL"). '@' and ordinary emoji (🪑 🦋 🏴‍☠️) are ignored. Anything a line doesn't give is
 // left as it is on the page (new rows get Generated Player TE and the artifact quality
 // preset). If any line can't be read, nothing is changed and the problems are listed.
 
@@ -4188,7 +4191,8 @@ function readPasteLine(line) {
     let text = line
         .replace(/^\s*(?:\d+\s*[.)\]:-]|[-*•>])\s*/, '')       // list number or bullet
         .replace(/\*\*|__|~~|`|\|\|/g, '')                       // Discord formatting
-        .replace(/\d\ufe0f?\u20e3/g, '');                       // keycap emoji (1️⃣)
+        .replace(/\d\ufe0f?\u20e3/g, '')                        // keycap emoji (1️⃣)
+        .replace(/[()]/g, ' ');                                  // brackets: "staabmia (144 LLLL)"
 
     // A quoted name ("…" or “…”) is taken as it is, numbers and all
     let quotedName = null;
@@ -4206,6 +4210,7 @@ function readPasteLine(line) {
     const codes = [];
     const small = [], large = [];   // numbers up to PASTE_MAX_TOKENS, and above it
     const nameRuns = [];            // runs of name words, split by numbers and codes
+    const teDeflectors = [];        // "144L": #TE with a deflector rarity
     let inName = false;
     const words = text.split(/\s+/)
         .filter(w => !/^[-|/·•,;:]+$/.test(w))   // separators standing on their own
@@ -4215,8 +4220,16 @@ function readPasteLine(line) {
     for (const word of words) {
         const isNumber = /^\d+$/.test(word);
         const isCode = !isNumber && new RegExp(`^[${PASTE_RARITIES}]{4}$`).test(word);
+        const teDeflector = new RegExp(`^(\\d+)([${PASTE_RARITIES}])$`, 'i').exec(word);
         if (isNumber) (+word <= PASTE_MAX_TOKENS ? small : large).push(+word);
         else if (isCode) codes.push(word);
+        else if (teDeflector) {
+            // Always #TE, whatever its size, and the deflector of that rarity
+            large.push(+teDeflector[1]);
+            teDeflectors.push({ deflector: `T4${teDeflector[2].toUpperCase()} Defl.`, from: `"${word}"` });
+            inName = false;
+            continue;
+        }
         else if (inName) nameRuns[nameRuns.length - 1].push(word);
         else nameRuns.push([word]);
         inName = !isNumber && !isCode;
@@ -4261,14 +4274,17 @@ function readPasteLine(line) {
         entry.ihr = read.indices;
     }
 
-    for (const emoji of emojis) {
-        const meaning = readPasteEmoji(emoji);
-        if (meaning.problem) return meaning;
+    // "144L" deflectors are read like a deflector emoji
+    const meanings = [...teDeflectors,
+        ...emojis.map(emoji => ({ ...readPasteEmoji(emoji), emoji, from: `:${emoji}:` }))];
+    for (const meaning of meanings) {
+        const emoji = meaning.emoji;
+        if (meaning.problem) return { problem: meaning.problem };
         if (meaning.deflector) {
             if (entry.deflector && entry.deflector !== meaning.deflector)
                 return { problem: `two different deflectors (${entry.deflector}, ${meaning.deflector})` };
             if (entry.boosted && slotList(1)[entry.boosted[0]].name !== meaning.deflector)
-                return { problem: `"${entry.boostedCode}" gives a ${slotList(1)[entry.boosted[0]].name}, but :${emoji}: says ${meaning.deflector}` };
+                return { problem: `"${entry.boostedCode}" gives a ${slotList(1)[entry.boosted[0]].name}, but ${meaning.from} says ${meaning.deflector}` };
             entry.deflector = meaning.deflector;
         } else if (meaning.gussetSIAB) {
             entry.gussetSIAB = meaning.gussetSIAB;
